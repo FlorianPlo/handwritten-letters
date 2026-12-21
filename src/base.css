@@ -1,0 +1,35 @@
+:root {
+  --paper: #fcfaf4;
+  --bg: #f4f1ea;
+  --ink: #1b2a4a;
+  --ink-soft: rgba(27, 42, 74, 0.6);
+  --line: rgba(27, 42, 74, 0.12);
+  --accent: #1b2a4a;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 0.5em 0.9em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+button.ghost { background: transparent; border-color: transparent; }
+input[type='text'], input[type='password'] {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 0.5em 0.75em;
+}
+.muted { color: var(--ink-soft); font-size: 0.9em; }

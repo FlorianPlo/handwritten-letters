@@ -1,0 +1,13 @@
+/* Temporary recipient page (milestone 2 replaces it with plane + flip). */
+body { min-height: 100dvh; }
+.center { min-height: 100dvh; display: grid; place-items: center; text-align: center; padding: 24px; }
+.center h1 { font-weight: 500; font-size: 1.35rem; max-width: 22ch; line-height: 1.35; }
+.center form { display: flex; gap: 8px; justify-content: center; }
+.stage { max-width: 560px; margin: 0 auto; padding: 24px 12px 64px; display: grid; gap: 14px; justify-items: center; }
+.card { background: var(--paper); border-radius: 3px; box-shadow: 0 1px 2px rgba(27,42,74,.08), 0 10px 40px rgba(27,42,74,.12); cursor: pointer; }
+.card canvas { display: block; }
+.hint { color: var(--ink-soft); font-size: 0.9em; animation: pulse 2s ease-in-out infinite; }
+.controls { display: flex; gap: 8px; }
+.footer { color: var(--ink-soft); margin-top: 12px; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .hint { animation: none; } }
