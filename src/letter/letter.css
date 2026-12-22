@@ -52,7 +52,7 @@ body {
 .face.back { transform: rotateY(180deg); }
 .face canvas { display: block; position: relative; }
 .preset-layer { position: absolute; inset: 0; pointer-events: none; }
-.preset-layer svg { width: 100%; height: 100%; display: block; }
+.preset-layer svg, .preset-layer img { width: 100%; height: 100%; display: block; object-fit: cover; }
 /* Light sweeping across the card while it turns. */
 .shade {
   position: absolute;

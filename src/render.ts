@@ -79,6 +79,23 @@ export function textBox(item: TextItem): { x: number; y: number; w: number; h: n
   return { x: item.x, y: item.y, w: item.w, h: Math.max(1, layoutText(item).length) * item.size * TEXT_LINE };
 }
 
+/** Box of every visible character, for rubbing out single letters. */
+export function charBoxes(item: TextItem): { i: number; x: number; y: number; w: number; h: number }[] {
+  const lines = layoutText(item);
+  measureCtx.font = fontCss(item);
+  const lh = item.size * TEXT_LINE;
+  const out: { i: number; x: number; y: number; w: number; h: number }[] = [];
+  lines.forEach((ln, li) => {
+    let prev = 0;
+    for (let j = 0; j < ln.text.length; j++) {
+      const end = measureCtx.measureText(ln.text.slice(0, j + 1)).width;
+      out.push({ i: ln.start + j, x: item.x + prev, y: item.y + li * lh, w: end - prev, h: lh });
+      prev = end;
+    }
+  });
+  return out;
+}
+
 export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, chars = item.text.length): void {
   ctx.font = fontCss(item);
   ctx.fillStyle = item.color;
@@ -94,6 +111,13 @@ export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, chars = 
 // ---------------------------------------------------------------- images
 
 const images = new Map<string, HTMLImageElement>();
+/** While an image is being rubbed out, it's drawn from a working canvas instead of its src. */
+const liveImages = new WeakMap<object, HTMLCanvasElement>();
+
+export function setLiveImage(item: ImageItem, canvas: HTMLCanvasElement | null): void {
+  if (canvas) liveImages.set(item, canvas);
+  else liveImages.delete(item);
+}
 
 export function imageFor(src: string): HTMLImageElement {
   let im = images.get(src);
@@ -117,8 +141,9 @@ export async function preloadImages(items: Item[]): Promise<void> {
 }
 
 export function drawImageItem(ctx: CanvasRenderingContext2D, item: ImageItem, alpha = 1): void {
-  const im = imageFor(item.src);
-  if (!im.complete || !im.naturalWidth) return;
+  const live = liveImages.get(item);
+  const im = live ?? imageFor(item.src);
+  if (!live && (!(im as HTMLImageElement).complete || !(im as HTMLImageElement).naturalWidth)) return;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.drawImage(im, item.x, item.y, item.w, item.h);

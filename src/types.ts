@@ -45,8 +45,10 @@ export interface Surface {
   h: number;
   /** Drawn in this order; the replay follows it. */
   items: Item[];
-  /** Card design behind the front side. */
+  /** Card design behind the surface. */
   preset?: string | null;
+  /** A photo filling the whole surface instead of a design (data: URL). */
+  background?: string | null;
 }
 
 export type SurfaceKind = 'front' | 'back';

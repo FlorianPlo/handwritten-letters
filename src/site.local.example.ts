@@ -3,7 +3,8 @@ import type { SiteConfig } from './site.config';
 
 const local: Partial<SiteConfig> = {
   recipients: ['Anna', 'Ben', 'Clara'],
-  signature: 'Merry Christmas – Alex',
+  // Optional line under every letter, e.g. your name.
+  signature: '',
 };
 
 export default local;

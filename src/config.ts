@@ -43,6 +43,13 @@ export const TEXT_SIZES = [
 ] as const;
 export const TEXT_LINE = 1.4;
 
+/** Eraser radius in logical units. */
+export const ERASER_SIZES = [
+  { label: 'S', r: 10 },
+  { label: 'M', r: 24 },
+  { label: 'L', r: 50 },
+] as const;
+
 export interface ReplayConfig {
   /** Pauses between items are cut down to at most this. */
   pauseCapMs: number;

@@ -2,7 +2,7 @@ import '../base.css';
 import './letter.css';
 import { BACK_REPLAY, CANVAS_W, CARD_MAX_W, PAGE_GUTTER } from '../config';
 import { Player } from '../player';
-import { mountPreset } from '../presets';
+import { mountBackground } from '../presets';
 import { preloadImages, SurfaceCanvas } from '../render';
 import { loadLetter } from '../store';
 import { S } from '../strings';
@@ -83,7 +83,7 @@ function showCard(l: Letter, animateIn: boolean): void {
         <button class="ghost" data-act="front">${S.letter.turnBack}</button>
       </div>
       ${l.photo ? `<figure class="photo" hidden><img alt="" decoding="async" loading="lazy" src="${l.photo}" /></figure>` : ''}
-      <p class="footer" hidden>${esc(S.letter.footer)}</p>
+      ${S.letter.footer ? `<p class="footer" hidden>${esc(S.letter.footer)}</p>` : ''}
     </main>`;
 
   const $ = <T extends HTMLElement = HTMLElement>(sel: string) => app.querySelector(sel) as T;
@@ -97,10 +97,10 @@ function showCard(l: Letter, animateIn: boolean): void {
   const replayBtn = $<HTMLButtonElement>('[data-act="replay"]');
   const frontBtn = $<HTMLButtonElement>('[data-act="front"]');
   const photo = app.querySelector<HTMLElement>('.photo');
-  const footer = $('.footer');
+  const footer = app.querySelector<HTMLElement>('.footer');
 
   // Front: finished card.
-  mountPreset($('.front .preset-layer'), l.front.preset);
+  mountBackground($('.front .preset-layer'), l.front);
   const front = new SurfaceCanvas(app.querySelector('.front canvas')!);
   front.resize(cardW, l.front.h);
   front.bakeAll(l.front.items);
@@ -117,7 +117,7 @@ function showCard(l: Letter, animateIn: boolean): void {
   const showEnd = (on: boolean) => {
     skipBtn.hidden = on;
     replayBtn.hidden = !on;
-    footer.hidden = !on;
+    if (footer) footer.hidden = !on;
     if (photo) photo.hidden = !on;
     if (on && !reduced) {
       for (const el of [photo, footer]) {
@@ -139,7 +139,7 @@ function showCard(l: Letter, animateIn: boolean): void {
     const rad = (angle * Math.PI) / 180;
     const lift = Math.abs(Math.sin(rad));
     // Lifted towards the viewer and tilted a little while turning, like a card picked up by its edge.
-    flipper.style.transform = `translateZ(${lift * 60}px) rotateY(${angle}deg) rotateX(${-lift * 6}deg) rotateZ(${Math.sin(rad) * 1.5}deg)`;
+    flipper.style.transform = `translateZ(${lift * 60}px) rotateY(${angle}deg) rotateX(${-lift * 6}deg) rotateZ(${-Math.sin(rad) * 1.5}deg)`;
     const sweep = (((angle % 180) + 180) % 180) / 180;
     shades.forEach((s) => {
       s.style.opacity = String(lift * 0.55);
@@ -205,9 +205,10 @@ function showCard(l: Letter, animateIn: boolean): void {
     const dx = e.clientX - drag.x;
     if (Math.abs(dx) > 6) drag.moved = true;
     if (!drag.moved || reduced) return;
-    angle = drag.a0 - (dx / cardW) * 200;
+    // The edge under the finger comes towards the viewer, like turning a real card.
+    angle = drag.a0 + (dx / cardW) * 200;
     const dt = Math.max(1, e.timeStamp - drag.lastT);
-    drag.v = 0.7 * ((-(e.clientX - drag.lastX) / cardW) * 200 * (1000 / dt)) + 0.3 * drag.v;
+    drag.v = 0.7 * (((e.clientX - drag.lastX) / cardW) * 200 * (1000 / dt)) + 0.3 * drag.v;
     drag.lastX = e.clientX;
     drag.lastT = e.timeStamp;
     render();
@@ -218,7 +219,7 @@ function showCard(l: Letter, animateIn: boolean): void {
     drag = null;
     if (!d.moved || reduced) {
       if (e.type === 'pointercancel') return springTo(d.a0);
-      return springTo(isBack(d.a0) ? 0 : 180);
+      return springTo(isBack(d.a0) ? 0 : -180);
     }
     const projected = angle + d.v * 0.18;
     const target = [-180, 0, 180].reduce((best, t) => (Math.abs(t - projected) < Math.abs(best - projected) ? t : best), 0);

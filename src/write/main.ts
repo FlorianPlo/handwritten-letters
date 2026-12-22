@@ -2,13 +2,14 @@ import '../base.css';
 import './write.css';
 import { slugify } from '../codes';
 import {
-  BACK_REPLAY, CANVAS_W, DEFAULT_INK, EXTEND_H, FONTS, GUIDES, INKS, MAX_H, PAGE_GUTTER, PAGE_H,
+  BACK_REPLAY, CANVAS_W, DEFAULT_INK, ERASER_SIZES, EXTEND_H, FONTS, GUIDES, INKS, MAX_H, PAGE_GUTTER, PAGE_H,
   SHEET_MAX_W, TEXT_LINE, TEXT_SIZES,
 } from '../config';
 import { cryptoAvailable } from '../crypto';
 import { PENS, SIZES } from '../pens';
-import { mountPreset, presetById, presetMarkup, PRESETS } from '../presets';
-import { preloadImages, SurfaceCanvas, textBox } from '../render';
+import { isDarkBackground, mountBackground, presetById, presetMarkup, PRESETS } from '../presets';
+import { imageFor, preloadImages, setLiveImage, SurfaceCanvas, textBox } from '../render';
+import { imageCanvas, itemHit, rubImage, rubStroke, rubText } from './erase';
 import { SITE } from '../site.config';
 import {
   copyText, download, drafts, letterFile, letterStore, letterUrl, normalizeDraft,
@@ -16,7 +17,7 @@ import {
 } from '../store';
 import { fmtDuration, S } from '../strings';
 import { buildTimeline } from '../timeline';
-import type { FontId, ImageItem, Item, LetterMeta, PenId, Point, StrokeItem, Surface, SurfaceKind, TextItem } from '../types';
+import type { FontId, ImageItem, Item, LetterMeta, PenId, StrokeItem, Surface, SurfaceKind, TextItem } from '../types';
 
 const app = document.getElementById('app')!;
 let store: LetterStore;
@@ -31,7 +32,7 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-const emptySurface = (): Surface => ({ h: PAGE_H, items: [], preset: null });
+const emptySurface = (): Surface => ({ h: PAGE_H, items: [], preset: null, background: null });
 
 let teardown: (() => void) | null = null;
 function clearView(): void {
@@ -182,7 +183,19 @@ async function openEditor(slug: string, name: string, savedId?: string): Promise
   showEditor(draft);
 }
 
-type Tool = 'pen' | 'text' | 'move';
+type Tool = 'pen' | 'text' | 'erase' | 'move';
+type EraseMode = 'detail' | 'object';
+
+/** A surface as it was at one moment, for undo. Items are copied one level deep; their arrays are never edited in place. */
+interface Snapshot {
+  items: Item[];
+  h: number;
+  preset: string | null;
+  background: string | null;
+}
+
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text'));
 
 function showEditor(draft: Draft): void {
   clearView();
@@ -193,9 +206,15 @@ function showEditor(draft: Draft): void {
   let color: string = DEFAULT_INK;
   let font: FontId = 'hand';
   let textSize: number = TEXT_SIZES[1].size;
+  let eraseMode: EraseMode = 'detail';
+  let eraseR: number = ERASER_SIZES[1].r;
   let fingerDraws = localStorage.getItem('hl-finger') === '1';
   let selected: number | null = null;
   let showDesigns = false;
+
+  const thumb = (id: string) =>
+    `<button data-preset="${id}" class="thumb"><span>${presetMarkup(id, false)}</span>${S.presets[id]}</button>`;
+  const groups = ['winter', 'birthday', 'simple'] as const;
 
   const el = h(`
     <div class="editor">
@@ -213,7 +232,7 @@ function showEditor(draft: Draft): void {
         </div>
         <div class="row tools">
           <div class="seg">
-            ${(['pen', 'text', 'move'] as Tool[]).map((t) => `<button data-tool="${t}">${S.editor.tools[t]}</button>`).join('')}
+            ${(['pen', 'text', 'erase', 'move'] as Tool[]).map((t) => `<button data-tool="${t}">${S.editor.tools[t]}</button>`).join('')}
           </div>
           <div class="group" data-for="pen">
             <div class="seg">${(Object.keys(PENS) as PenId[]).map((id) => `<button data-pen="${id}">${S.pens[id]}</button>`).join('')}</div>
@@ -222,9 +241,11 @@ function showEditor(draft: Draft): void {
           <div class="group" data-for="text">
             <select class="font">${(Object.keys(FONTS) as FontId[]).map((f) => `<option value="${f}">${S.fonts[f]}</option>`).join('')}</select>
             <div class="seg">${TEXT_SIZES.map((s) => `<button data-tsize="${s.size}">${s.label}</button>`).join('')}</div>
+            <button class="primary" data-act="text-done">${S.editor.textDone}</button>
           </div>
-          <div class="group" data-for="move">
-            <button data-act="delete-item">${S.editor.deleteItem}</button>
+          <div class="group" data-for="erase">
+            <div class="seg">${(['detail', 'object'] as EraseMode[]).map((m) => `<button data-emode="${m}">${S.editor.eraseModes[m]}</button>`).join('')}</div>
+            <div class="seg">${ERASER_SIZES.map((s) => `<button data-esize="${s.r}">${s.label}</button>`).join('')}</div>
           </div>
           <div class="inks">
             ${INKS.map((i) => `<button data-ink="${i.color}" title="${S.inks[i.id]}" aria-label="${S.inks[i.id]}" style="--c:${i.color}"></button>`).join('')}
@@ -235,13 +256,19 @@ function showEditor(draft: Draft): void {
           <button data-act="shrink" data-only="back">${S.editor.shrink}</button>
           <button data-act="extend" data-only="back">${S.editor.extend}</button>
           <button data-act="photo" data-only="back">${S.editor.endPhoto}</button>
-          <button data-act="undo">${S.editor.undo}</button>
-          <button data-act="clear">${S.editor.clear}</button>
+          <div class="seg">
+            <button data-act="undo" title="⌘Z">${S.editor.undo}</button>
+            <button data-act="redo" title="⇧⌘Z">${S.editor.redo}</button>
+          </div>
+          <button class="ghost" data-act="clear">${S.editor.clear}</button>
           <label class="toggle"><input type="checkbox" class="finger" /> ${S.editor.fingerDraws}</label>
         </div>
         <div class="designs" hidden>
-          <button data-preset="" class="thumb plain"><span></span>${S.presets.plain}</button>
-          ${PRESETS.map((p) => `<button data-preset="${p.id}" class="thumb"><span>${presetMarkup(p.id, false)}</span>${S.presets[p.id]}</button>`).join('')}
+          <div class="dgroup"><p>&nbsp;</p><div>
+            <button data-act="bg-photo" class="thumb photo"><span></span>${S.editor.bgPhoto}</button>
+            <button data-preset="" class="thumb plain"><span></span>${S.presets.plain}</button>
+          </div></div>
+          ${groups.map((g) => `<div class="dgroup"><p>${S.presetGroups[g]}</p><div>${PRESETS.filter((p) => p.group === g).map((p) => thumb(p.id)).join('')}</div></div>`).join('')}
         </div>
       </header>
       <main class="scroller">
@@ -250,12 +277,25 @@ function showEditor(draft: Draft): void {
           <div class="preset-layer"></div>
           <div class="guides"></div>
           <canvas></canvas>
-          <div class="selection" hidden><span class="handle"></span></div>
+          <div class="snap-line" hidden></div>
+          <div class="selection" hidden>
+            <span class="handle" data-corner="nw"></span><span class="handle" data-corner="ne"></span>
+            <span class="handle" data-corner="sw"></span><span class="handle" data-corner="se"></span>
+            <span class="handle side" data-corner="e"></span>
+          </div>
+          <div class="selbar" hidden>
+            <button data-act="edit-text">${S.editor.editText}</button>
+            <button data-act="to-back">${S.editor.toBack}</button>
+            <button data-act="as-background">${S.editor.asBackground}</button>
+            <button data-act="delete-item">${S.editor.deleteItem}</button>
+          </div>
+          <div class="eraser-ring" hidden></div>
         </div>
         <p class="status muted"></p>
       </main>
       <input type="file" accept="image/*" class="pick-image" hidden />
       <input type="file" accept="image/*" class="pick-photo" hidden />
+      <input type="file" accept="image/*" class="pick-bg" hidden />
     </div>`);
   app.append(el);
 
@@ -265,6 +305,9 @@ function showEditor(draft: Draft): void {
   const presetLayer = $('.preset-layer');
   const canvas = $<HTMLCanvasElement>('canvas');
   const selectionEl = $('.selection');
+  const selbar = $('.selbar');
+  const snapLine = $('.snap-line');
+  const ring = $('.eraser-ring');
   const statusEl = $('.status');
   const hintEl = $('.hint');
   const nameInput = $<HTMLInputElement>('input.name');
@@ -315,6 +358,67 @@ function showEditor(draft: Draft): void {
     return parts.join(' · ');
   };
 
+  // ---- undo / redo, per side
+  const hist: Record<SurfaceKind, { undo: Snapshot[]; redo: Snapshot[] }> = {
+    front: { undo: [], redo: [] },
+    back: { undo: [], redo: [] },
+  };
+  const snap = (): Snapshot => {
+    const s = surface();
+    return { items: s.items.map((i) => ({ ...i })), h: s.h, preset: s.preset ?? null, background: s.background ?? null };
+  };
+  let lastKey = '';
+  let lastKeyAt = 0;
+  const pushUndo = (s: Snapshot) => {
+    const hh = hist[side];
+    hh.undo.push(s);
+    if (hh.undo.length > 100) hh.undo.shift();
+    hh.redo = [];
+    lastKey = '';
+  };
+  /** Remember the state before a change. Changes with the same key in quick succession (a colour drag) count as one. */
+  const checkpoint = (key = '') => {
+    const now = performance.now();
+    if (key && key === lastKey && now - lastKeyAt < 1500) {
+      lastKeyAt = now;
+      return;
+    }
+    pushUndo(snap());
+    lastKey = key;
+    lastKeyAt = now;
+  };
+  const restore = (s: Snapshot) => {
+    const surf = surface();
+    surf.items = s.items.map((i) => ({ ...i }));
+    surf.h = s.h;
+    surf.preset = s.preset;
+    surf.background = s.background;
+    selected = null;
+    mountBg();
+    layout();
+    changed();
+  };
+  const undo = () => {
+    commitText();
+    if (gesture) return;
+    const hh = hist[side];
+    const s = hh.undo.pop();
+    if (!s) return;
+    hh.redo.push(snap());
+    restore(s);
+    lastKey = '';
+  };
+  const redo = () => {
+    commitText();
+    if (gesture) return;
+    const hh = hist[side];
+    const s = hh.redo.pop();
+    if (!s) return;
+    hh.undo.push(snap());
+    restore(s);
+    lastKey = '';
+  };
+
   // ---- surface clock: each surface has its own continuous timeline
   let clockOffset = 0;
   const lastTime = (s: Surface) => {
@@ -344,42 +448,58 @@ function showEditor(draft: Draft): void {
     sheet.style.setProperty('--mx', `${GUIDES.marginX * k}px`);
     sheet.style.setProperty('--top', `${(GUIDES.top - GUIDES.line) * k}px`);
     sheet.style.setProperty('--page', `${PAGE_H * k}px`);
-    if (editing) placeTextarea(editing.ta, editing.item);
+    if (editing) placeTextarea();
     updateSelection();
   };
   const redraw = () => {
     sc.bakeAll(items());
     sc.frame();
   };
+  const mountBg = () => mountBackground(presetLayer, side === 'front' ? draft.front : { preset: null, background: null });
 
+  let bgShown: string | null | undefined;
   const syncUi = () => {
     const mark = (sel: string, on: (b: HTMLElement) => boolean) =>
       el.querySelectorAll<HTMLElement>(sel).forEach((b) => b.classList.toggle('on', on(b)));
+    const front = draft.front;
     mark('[data-side]', (b) => b.dataset.side === side);
     mark('[data-tool]', (b) => b.dataset.tool === tool);
     mark('[data-pen]', (b) => b.dataset.pen === pen);
     mark('[data-size]', (b) => Number(b.dataset.size) === sizeMul);
     mark('[data-tsize]', (b) => Number(b.dataset.tsize) === textSize);
+    mark('[data-emode]', (b) => b.dataset.emode === eraseMode);
+    mark('[data-esize]', (b) => Number(b.dataset.esize) === eraseR);
     mark('[data-ink]', (b) => b.dataset.ink === color);
-    mark('[data-preset]', (b) => (b.dataset.preset || null) === (draft.front.preset ?? null));
+    mark('[data-preset]', (b) => !front.background && (b.dataset.preset || null) === (front.preset ?? null));
+    mark('[data-act="bg-photo"]', () => !!front.background);
+    if (bgShown !== front.background) {
+      bgShown = front.background;
+      $('.thumb.photo span').innerHTML = front.background ? `<img src="${front.background}" alt="" />` : '<i>+</i>';
+    }
     $('.inks .custom').classList.toggle('on', !INKS.some((i) => i.color === color));
     $<HTMLInputElement>('.inks input[type="color"]').value = color;
     $<HTMLSelectElement>('select.font').value = font;
     el.querySelectorAll<HTMLElement>('[data-for]').forEach((g) => (g.hidden = g.dataset.for !== tool));
     el.querySelectorAll<HTMLElement>('[data-only]').forEach((b) => (b.hidden = b.dataset.only !== side));
+    $('.inks').hidden = tool === 'erase';
+    $('[data-act="text-done"]').hidden = !editing;
     $('.designs').hidden = !(showDesigns && side === 'front');
     $<HTMLButtonElement>('[data-act="designs"]').classList.toggle('on', showDesigns);
     $<HTMLButtonElement>('[data-act="extend"]').disabled = surface().h >= MAX_H;
     $<HTMLButtonElement>('[data-act="shrink"]').disabled = !canShrink();
-    $<HTMLButtonElement>('[data-act="undo"]').disabled = items().length === 0;
-    $<HTMLButtonElement>('[data-act="delete-item"]').disabled = selected === null;
+    $<HTMLButtonElement>('[data-act="undo"]').disabled = !hist[side].undo.length && !editing;
+    $<HTMLButtonElement>('[data-act="redo"]').disabled = !hist[side].redo.length;
+    $<HTMLButtonElement>('[data-act="clear"]').disabled = !items().length;
     $('[data-act="photo"]').textContent = draft.photo ? S.editor.endPhotoSet : S.editor.endPhoto;
     $<HTMLInputElement>('input.finger').checked = fingerDraws;
     sheet.dataset.side = side;
     sheet.dataset.tool = tool;
-    sheet.dataset.dark = String(side === 'front' && !!presetById(draft.front.preset)?.dark);
-    hintEl.textContent = tool === 'text' ? S.editor.textHint : side === 'front' ? S.editor.frontHint : S.editor.backHint;
+    sheet.dataset.dark = String(side === 'front' && (!!front.background || isDarkBackground(front)));
+    hintEl.textContent =
+      tool === 'text' ? S.editor.textHint : tool === 'erase' ? S.editor.eraseHint : tool === 'move' ? S.editor.moveHint
+        : side === 'front' ? S.editor.frontHint : S.editor.backHint;
     statusEl.textContent = statusText();
+    ring.style.width = ring.style.height = `${eraseR * 2 * k}px`;
     updateSelection();
   };
 
@@ -396,11 +516,18 @@ function showEditor(draft: Draft): void {
     commitText();
     selected = null;
     side = s;
-    mountPreset(presetLayer, side === 'front' ? draft.front.preset : null);
+    mountBg();
     resetClock();
     layout();
     syncUi();
     scroller.scrollTop = 0;
+  };
+
+  const setTool = (t: Tool) => {
+    commitText();
+    tool = t;
+    if (tool !== 'move') selected = null;
+    ring.hidden = true;
   };
 
   // ---- coordinates
@@ -415,12 +542,16 @@ function showEditor(draft: Draft): void {
   let drawId: number | null = null;
   let lastPenAt = 0;
   let rafPending = false;
+  /** Draw the next frame with one item on top of the baked layer (the stroke being drawn, or the item being moved). */
+  let liveItem: (() => Item | undefined) | null = null;
   const requestDraw = () => {
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
-      sc.frame(current ?? undefined, current?.points.length);
+      if (current) sc.frame(current, current.points.length);
+      else sc.frame(liveItem?.());
+      updateSelection();
     });
   };
   const addPoint = (ev: PointerEvent) => {
@@ -431,15 +562,17 @@ function showEditor(draft: Draft): void {
     const prev = pts.at(-1);
     const t = Math.max(clock(ev.timeStamp), prev?.[2] ?? 0);
     if (prev && Math.hypot(prev[0] - x, prev[1] - y) < 0.4) return;
-    const pt: Point = [Math.round(x * 10) / 10, Math.round(y * 10) / 10, t, Math.round(p * 100) / 100];
-    pts.push(pt);
+    pts.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10, t, Math.round(p * 100) / 100]);
+  };
+  const capture = (target: Element, id: number) => {
+    try {
+      target.setPointerCapture(id);
+    } catch {
+      /* works without capture */
+    }
   };
   const startStroke = (e: PointerEvent) => {
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch {
-      /* drawing works without capture */
-    }
+    capture(canvas, e.pointerId);
     drawId = e.pointerId;
     rect = canvas.getBoundingClientRect();
     current = { kind: 'stroke', pen, size: Math.round(PENS[pen].size * sizeMul * 10) / 10, color, points: [] };
@@ -448,6 +581,7 @@ function showEditor(draft: Draft): void {
   };
   const finishStroke = (keep: boolean) => {
     if (current && keep && current.points.length) {
+      checkpoint();
       items().push(current);
       sc.bake(current);
       changed();
@@ -458,9 +592,106 @@ function showEditor(draft: Draft): void {
     syncUi();
   };
 
+  // ---- eraser
+  interface EraseRun {
+    before: Snapshot;
+    changed: boolean;
+    lx: number;
+    ly: number;
+    images: Map<ImageItem, HTMLCanvasElement>;
+  }
+  const eraseAt = (run: EraseRun, x: number, y: number) => {
+    const list = items();
+    let touched = false;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const it = list[i];
+      if (eraseMode === 'object') {
+        if (itemHit(it, x, y, eraseR)) {
+          list.splice(i, 1);
+          touched = true;
+        }
+        continue;
+      }
+      if (it.kind === 'stroke') {
+        const pieces = rubStroke(it, x, y, eraseR);
+        if (pieces) {
+          list.splice(i, 1, ...pieces);
+          touched = true;
+        }
+      } else if (it.kind === 'text') {
+        const r = rubText(it, x, y, eraseR);
+        if (r === 'gone') list.splice(i, 1);
+        else if (r) list[i] = r;
+        touched ||= !!r;
+      } else {
+        let c = run.images.get(it);
+        if (!c) {
+          if (x < it.x - eraseR || x > it.x + it.w + eraseR || y < it.y - eraseR || y > it.y + it.h + eraseR) continue;
+          c = imageCanvas(it, imageFor(it.src));
+          run.images.set(it, c);
+          setLiveImage(it, c);
+        }
+        touched = rubImage(it, c, x, y, eraseR) || touched;
+      }
+    }
+    if (touched) {
+      run.changed = true;
+      selected = null;
+    }
+    return touched;
+  };
+  const eraseTo = (run: EraseRun, x: number, y: number) => {
+    const d = Math.hypot(x - run.lx, y - run.ly);
+    const n = Math.max(1, Math.ceil(d / (eraseR / 2)));
+    let touched = false;
+    for (let i = 1; i <= n; i++) touched = eraseAt(run, run.lx + ((x - run.lx) * i) / n, run.ly + ((y - run.ly) * i) / n) || touched;
+    run.lx = x;
+    run.ly = y;
+    if (touched) {
+      sc.bakeAll(items());
+      requestDraw();
+    }
+  };
+  const finishErase = async (run: EraseRun) => {
+    if (!run.changed) return;
+    pushUndo(run.before);
+    // Images that were rubbed out become new transparent PNGs.
+    for (const [it, c] of run.images) {
+      const i = items().indexOf(it);
+      setLiveImage(it, null);
+      if (i < 0) continue;
+      const next: ImageItem = { ...it, src: c.toDataURL('image/png') };
+      setLiveImage(next, c);
+      items()[i] = next;
+      void preloadImages([next]).then(() => setLiveImage(next, null));
+    }
+    redraw();
+    changed();
+    syncUi();
+  };
+  const moveRing = (e: PointerEvent) => {
+    if (tool !== 'erase' || (e.pointerType === 'touch' && !fingerDraws)) {
+      ring.hidden = true;
+      return;
+    }
+    const r = sheet.getBoundingClientRect();
+    ring.hidden = false;
+    ring.style.transform = `translate(${e.clientX - r.left}px, ${e.clientY - r.top}px) translate(-50%, -50%)`;
+  };
+
   // ---- text
-  let editing: { ta: HTMLTextAreaElement; item: TextItem; index: number | null; prev: string; times: number[] } | null = null;
-  const placeTextarea = (ta: HTMLTextAreaElement, item: TextItem) => {
+  let editing: {
+    ta: HTMLTextAreaElement;
+    item: TextItem;
+    index: number | null;
+    prev: string;
+    times: number[];
+    before: Snapshot;
+    orig: string;
+  } | null = null;
+  const placeTextarea = () => {
+    if (!editing) return;
+    const { ta, item } = editing;
     ta.style.left = `${item.x * k}px`;
     ta.style.top = `${item.y * k}px`;
     ta.style.width = `${item.w * k}px`;
@@ -472,18 +703,25 @@ function showEditor(draft: Draft): void {
   };
   const openText = (item: TextItem, index: number | null) => {
     commitText();
+    const before = snap();
     if (index !== null) {
       items().splice(index, 1);
       redraw();
     }
+    // The toolbar follows the text being edited.
+    font = item.font;
+    textSize = item.size;
+    color = item.color;
     const ta = document.createElement('textarea');
     ta.className = 'text-edit';
     ta.value = item.text;
     ta.spellcheck = false;
+    ta.placeholder = S.editor.textPlaceholder;
     sheet.append(ta);
-    editing = { ta, item, index, prev: item.text, times: [...item.times] };
-    placeTextarea(ta, item);
-    ta.focus();
+    editing = { ta, item: { ...item }, index, prev: item.text, times: [...item.times], before, orig: JSON.stringify(item) };
+    placeTextarea();
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
     ta.addEventListener('input', () => {
       if (!editing) return;
       const v = ta.value;
@@ -496,27 +734,51 @@ function showEditor(draft: Draft): void {
       const inserted = Array.from({ length: v.length - a - b }, (_, i) => now + i * 40);
       editing.times.splice(a, prev.length - a - b, ...inserted);
       editing.prev = v;
-      placeTextarea(ta, { ...item, text: v });
+      editing.item.text = v;
+      placeTextarea();
     });
-    ta.addEventListener('blur', () => commitText());
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') ta.blur();
+      if (e.key === 'Escape') commitText();
     });
+    syncUi();
   };
   function commitText(): void {
     if (!editing) return;
-    const { ta, item, index, times } = editing;
+    const { ta, item, index, times, before, orig } = editing;
     editing = null;
     ta.remove();
-    if (ta.value.trim()) {
-      const done: TextItem = { ...item, text: ta.value, times: times.slice(0, ta.value.length).sort((x, y) => x - y) };
+    const text = ta.value.replace(/\s+$/, '');
+    const done: TextItem = { ...item, text, times: times.slice(0, text.length).sort((x, y) => x - y) };
+    if (text.trim()) {
       if (index !== null) items().splice(index, 0, done);
       else items().push(done);
+      if (JSON.stringify(done) !== orig) {
+        pushUndo(before);
+        changed();
+      }
+    } else if (index !== null) {
+      pushUndo(before);
       changed();
-    } else if (index !== null) changed();
+    }
     redraw();
     syncUi();
   }
+  /** Change font, size or colour of the text being typed, or the selected text. */
+  const styleText = (patch: Partial<Pick<TextItem, 'font' | 'size' | 'color'>>, key: string) => {
+    if (editing) {
+      Object.assign(editing.item, patch);
+      placeTextarea();
+      editing.ta.focus({ preventScroll: true });
+      return;
+    }
+    const it = selected !== null ? items()[selected] : undefined;
+    if (tool === 'move' && it?.kind === 'text') {
+      checkpoint(key);
+      items()[selected!] = { ...it, ...patch };
+      redraw();
+      changed();
+    }
+  };
   const textAt = (x: number, y: number) => {
     const hit = hitTest(x, y, 'text');
     if (hit !== null) return openText(items()[hit] as TextItem, hit);
@@ -533,35 +795,66 @@ function showEditor(draft: Draft): void {
   const boxOf = (it: Item) => (it.kind === 'text' ? textBox(it) : it.kind === 'image' ? { x: it.x, y: it.y, w: it.w, h: it.h } : null);
   function hitTest(x: number, y: number, only?: 'text'): number | null {
     const list = items();
+    const pad = 14 / k;
     for (let i = list.length - 1; i >= 0; i--) {
       const it = list[i];
       if (only && it.kind !== only) continue;
       const b = boxOf(it);
-      if (b && x >= b.x - 10 && x <= b.x + b.w + 10 && y >= b.y - 10 && y <= b.y + b.h + 10) return i;
+      if (b && x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return i;
     }
     return null;
   }
   function updateSelection(): void {
     const it = selected !== null ? items()[selected] : undefined;
     const b = it && boxOf(it);
-    selectionEl.hidden = !b || tool !== 'move';
-    if (!b) return;
+    const show = !!b && tool === 'move';
+    selectionEl.hidden = !show;
+    selbar.hidden = !show || (gesture !== null && gesture.kind !== 'tap');
+    if (!show) return;
+    selectionEl.dataset.kind = it.kind;
     Object.assign(selectionEl.style, {
       left: `${b.x * k}px`, top: `${b.y * k}px`, width: `${b.w * k}px`, height: `${b.h * k}px`,
     });
+    (selbar.querySelector('[data-act="edit-text"]') as HTMLElement).hidden = it.kind !== 'text';
+    (selbar.querySelector('[data-act="to-back"]') as HTMLElement).hidden = selected === 0;
+    (selbar.querySelector('[data-act="as-background"]') as HTMLElement).hidden = !(it.kind === 'image' && side === 'front');
+    const above = b.y * k - 52;
+    selbar.style.left = `${Math.max(8, Math.min(b.x * k + (b.w * k) / 2, sheet.clientWidth - 8))}px`;
+    selbar.style.top = `${above >= 4 ? above : (b.y + b.h) * k + 16}px`;
   }
+
+  /** Keeps a moved item at least partly on the card and snaps it to the centre line. */
+  const place = (it: ImageItem | TextItem, x: number, y: number) => {
+    const b = boxOf(it)!;
+    const keep = 60;
+    x = Math.min(CANVAS_W - keep, Math.max(keep - b.w, x));
+    y = Math.min(surface().h - keep, Math.max(keep - b.h, y));
+    const snapX = Math.abs(x + b.w / 2 - CANVAS_W / 2) < 10 / k;
+    if (snapX) x = CANVAS_W / 2 - b.w / 2;
+    snapLine.hidden = !snapX;
+    it.x = Math.round(x * 10) / 10;
+    it.y = Math.round(y * 10) / 10;
+  };
 
   // ---- pointer input: pen/mouse draw, fingers scroll (or draw, if enabled; two fingers scroll)
   type Gesture =
     | { kind: 'draw' }
+    | { kind: 'erase'; id: number; run: EraseRun }
     | { kind: 'scroll'; id: number; y: number; t: number; v: number }
     | { kind: 'scroll2'; y: number }
     | { kind: 'tap'; id: number; x: number; y: number; touch: boolean }
-    | { kind: 'drag'; id: number; index: number; sx: number; sy: number; orig: Item; resize: boolean }
+    | { kind: 'drag'; id: number; index: number; sx: number; sy: number; orig: ImageItem | TextItem; before: Snapshot; moved: boolean }
+    | { kind: 'resize'; id: number; index: number; corner: string; orig: ImageItem | TextItem; before: Snapshot }
+    | { kind: 'pinch'; index: number; d0: number; orig: ImageItem | TextItem; before: Snapshot }
     | null;
   let gesture: Gesture = null;
-  const touches = new Map<number, number>(); // pointerId → clientY
-  const midY = () => [...touches.values()].reduce((a, b) => a + b, 0) / Math.max(1, touches.size);
+  const touches = new Map<number, { x: number; y: number }>();
+  const midY = () => [...touches.values()].reduce((a, b) => a + b.y, 0) / Math.max(1, touches.size);
+  const spread = () => {
+    const [a, b] = [...touches.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
+  let lastTap = { index: -1, t: 0 };
   let momentumRaf = 0;
   const stopMomentum = () => cancelAnimationFrame(momentumRaf);
   const momentum = (v0: number) => {
@@ -576,15 +869,35 @@ function showEditor(draft: Draft): void {
     };
     if (Math.abs(v) > 0.1) momentumRaf = requestAnimationFrame(step);
   };
+  /** While an item is moved, draw it live on top and everything else from the baked layer. */
+  const liftItem = (index: number) => {
+    sc.bakeAll(items().filter((_, i) => i !== index));
+    liveItem = () => items()[index];
+    requestDraw();
+  };
+  const dropItem = () => {
+    liveItem = null;
+    snapLine.hidden = true;
+    redraw();
+  };
 
   canvas.addEventListener('pointerdown', (e) => {
     const touch = e.pointerType === 'touch';
     if (touch) {
       // Palm rejection: ignore touches while/just after the Pencil is used, and big contacts.
       if (!fingerDraws && (drawId !== null || performance.now() - lastPenAt < 600 || e.width > 45)) return;
-      touches.set(e.pointerId, e.clientY);
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size >= 2) {
-        if (gesture?.kind === 'draw') finishStroke(false);
+        const g = gesture;
+        if (g?.kind === 'drag' || g?.kind === 'pinch') {
+          // Two fingers on a selected item: pinch to resize it.
+          const it = items()[g.index] as ImageItem | TextItem;
+          Object.assign(it, g.orig);
+          gesture = { kind: 'pinch', index: g.index, d0: spread(), orig: structuredClone(g.orig), before: g.before };
+          return;
+        }
+        if (g?.kind === 'draw') finishStroke(false);
+        if (g?.kind === 'erase') void finishErase(g.run);
         gesture = { kind: 'scroll2', y: midY() };
         return;
       }
@@ -594,12 +907,26 @@ function showEditor(draft: Draft): void {
     rect = canvas.getBoundingClientRect();
     const pos = toLogical(e.clientX, e.clientY);
     const canDraw = !touch || fingerDraws;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
+    if (editing && tool === 'text') {
+      // A tap outside the text being typed finishes it (and may start the next one).
+      gesture = { kind: 'tap', id: e.pointerId, x: e.clientX, y: e.clientY, touch };
+      return;
+    }
     if (tool === 'pen' && canDraw) {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       gesture = { kind: 'draw' };
       startStroke(e);
+      return;
+    }
+    if (tool === 'erase' && canDraw) {
+      e.preventDefault();
+      capture(canvas, e.pointerId);
+      const run: EraseRun = { before: snap(), changed: false, lx: pos.x, ly: pos.y, images: new Map() };
+      gesture = { kind: 'erase', id: e.pointerId, run };
+      moveRing(e);
+      eraseTo(run, pos.x, pos.y);
       return;
     }
     if (tool === 'text') {
@@ -610,14 +937,9 @@ function showEditor(draft: Draft): void {
       const hit = hitTest(pos.x, pos.y);
       if (hit !== null) {
         selected = hit;
-        const b = boxOf(items()[hit])!;
-        const nearHandle = Math.hypot(pos.x - (b.x + b.w), pos.y - (b.y + b.h)) < 36 / k;
-        gesture = { kind: 'drag', id: e.pointerId, index: hit, sx: pos.x, sy: pos.y, orig: structuredClone(items()[hit]), resize: nearHandle };
-        try {
-          canvas.setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
+        const it = items()[hit] as ImageItem | TextItem;
+        gesture = { kind: 'drag', id: e.pointerId, index: hit, sx: pos.x, sy: pos.y, orig: structuredClone(it), before: snap(), moved: false };
+        capture(canvas, e.pointerId);
         syncUi();
         return;
       }
@@ -626,12 +948,15 @@ function showEditor(draft: Draft): void {
         syncUi();
         return;
       }
+      // A finger tap on empty space deselects; moving it scrolls.
+      gesture = { kind: 'tap', id: e.pointerId, x: e.clientX, y: e.clientY, touch };
+      return;
     }
     if (touch) gesture = { kind: 'scroll', id: e.pointerId, y: e.clientY, t: e.timeStamp, v: 0 };
   });
 
-  canvas.addEventListener('pointermove', (e) => {
-    if (touches.has(e.pointerId)) touches.set(e.pointerId, e.clientY);
+  const onMove = (e: PointerEvent) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture;
     if (!g) return;
     if (g.kind === 'draw' && e.pointerId === drawId) {
@@ -639,6 +964,10 @@ function showEditor(draft: Draft): void {
       const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
       for (const ev of evs.length ? evs : [e]) addPoint(ev);
       requestDraw();
+    } else if (g.kind === 'erase' && e.pointerId === g.id) {
+      if (e.pointerType === 'pen') lastPenAt = performance.now();
+      const pos = toLogical(e.clientX, e.clientY);
+      eraseTo(g.run, pos.x, pos.y);
     } else if (g.kind === 'scroll' && e.pointerId === g.id) {
       const dy = e.clientY - g.y;
       scroller.scrollTop -= dy;
@@ -654,34 +983,52 @@ function showEditor(draft: Draft): void {
         gesture = g.touch ? { kind: 'scroll', id: g.id, y: e.clientY, t: e.timeStamp, v: 0 } : null;
     } else if (g.kind === 'drag' && e.pointerId === g.id) {
       const pos = toLogical(e.clientX, e.clientY);
-      const dx = pos.x - g.sx;
-      const dy = pos.y - g.sy;
+      if (!g.moved && Math.hypot(pos.x - g.sx, pos.y - g.sy) * k < 4) return;
+      if (!g.moved) {
+        g.moved = true;
+        liftItem(g.index);
+      }
+      place(items()[g.index] as ImageItem | TextItem, g.orig.x + pos.x - g.sx, g.orig.y + pos.y - g.sy);
+      requestDraw();
+    } else if (g.kind === 'resize' && e.pointerId === g.id) {
+      rect = canvas.getBoundingClientRect();
+      const pos = toLogical(e.clientX, e.clientY);
       const it = items()[g.index];
       const o = g.orig;
       if (it.kind === 'image' && o.kind === 'image') {
-        if (g.resize) {
-          it.w = Math.max(80, o.w + dx);
-          it.h = (it.w * o.h) / o.w;
-        } else {
-          it.x = o.x + dx;
-          it.y = o.y + dy;
-        }
+        // Keep the opposite corner where it is and the image's proportions.
+        const ax = g.corner.includes('w') ? o.x + o.w : o.x;
+        const ay = g.corner.includes('n') ? o.y + o.h : o.y;
+        const s = Math.max(Math.abs(pos.x - ax) / o.w, Math.abs(pos.y - ay) / o.h);
+        it.w = Math.max(60, Math.round(o.w * s));
+        it.h = Math.round((it.w * o.h) / o.w);
+        it.x = g.corner.includes('w') ? ax - it.w : ax;
+        it.y = g.corner.includes('n') ? ay - it.h : ay;
       } else if (it.kind === 'text' && o.kind === 'text') {
-        if (g.resize) it.w = Math.max(120, o.w + dx);
-        else {
-          it.x = o.x + dx;
-          it.y = o.y + dy;
-        }
+        it.w = Math.max(120, Math.min(CANVAS_W - it.x, pos.x - o.x));
       }
-      if (!rafPending) {
-        rafPending = true;
-        requestAnimationFrame(() => {
-          rafPending = false;
-          redraw();
-          updateSelection();
-        });
+      requestDraw();
+    } else if (g.kind === 'pinch') {
+      const s = spread() / Math.max(1, g.d0);
+      const it = items()[g.index];
+      const o = g.orig;
+      if (it.kind === 'image' && o.kind === 'image') {
+        it.w = Math.max(60, Math.min(CANVAS_W * 1.5, o.w * s));
+        it.h = (it.w * o.h) / o.w;
+        it.x = o.x + (o.w - it.w) / 2;
+        it.y = o.y + (o.h - it.h) / 2;
+      } else if (it.kind === 'text' && o.kind === 'text') {
+        it.size = Math.round(Math.max(20, Math.min(200, o.size * s)));
       }
+      requestDraw();
     }
+  };
+  canvas.addEventListener('pointermove', (e) => {
+    moveRing(e);
+    onMove(e);
+  });
+  canvas.addEventListener('pointerleave', () => {
+    if (gesture?.kind !== 'erase') ring.hidden = true;
   });
 
   const onUp = (e: PointerEvent) => {
@@ -693,6 +1040,11 @@ function showEditor(draft: Draft): void {
       if (e.type === 'pointerup') addPoint(e);
       finishStroke(true);
       gesture = null;
+    } else if (g.kind === 'erase' && e.pointerId === g.id) {
+      if (e.pointerType === 'pen') lastPenAt = performance.now();
+      gesture = null;
+      if (e.pointerType === 'touch') ring.hidden = true;
+      void finishErase(g.run);
     } else if (g.kind === 'scroll' && e.pointerId === g.id) {
       momentum(g.v);
       gesture = null;
@@ -700,43 +1052,108 @@ function showEditor(draft: Draft): void {
       if (touches.size === 0) gesture = null;
     } else if (g.kind === 'tap' && e.pointerId === g.id) {
       gesture = null;
-      if (e.type === 'pointerup') {
-        const pos = toLogical(e.clientX, e.clientY);
-        textAt(pos.x, pos.y);
+      if (e.type !== 'pointerup') return;
+      if (tool === 'move') {
+        selected = null;
+        syncUi();
+        return;
       }
+      if (editing) {
+        const wasEmpty = !editing.ta.value.trim();
+        commitText();
+        if (!wasEmpty) return; // first tap only finishes the text
+      }
+      const pos = toLogical(e.clientX, e.clientY);
+      textAt(pos.x, pos.y);
     } else if (g.kind === 'drag' && e.pointerId === g.id) {
       gesture = null;
-      changed();
-      redraw();
+      if (g.moved) {
+        pushUndo(g.before);
+        changed();
+        dropItem();
+      } else {
+        // Double tap / double click on a text edits it.
+        const now = performance.now();
+        const it = items()[g.index];
+        if (it?.kind === 'text' && lastTap.index === g.index && now - lastTap.t < 400) {
+          tool = 'text';
+          selected = null;
+          openText(it, g.index);
+        }
+        lastTap = { index: g.index, t: now };
+      }
       syncUi();
+    } else if (g.kind === 'pinch') {
+      if (touches.size === 0) {
+        gesture = null;
+        pushUndo(g.before);
+        changed();
+        redraw();
+        syncUi();
+      }
     }
   };
   canvas.addEventListener('pointerup', onUp);
   canvas.addEventListener('pointercancel', onUp);
+
+  // Corner handles of the selection.
+  selectionEl.addEventListener('pointerdown', (e) => {
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.handle');
+    if (!handle || selected === null || gesture) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const it = items()[selected] as ImageItem | TextItem;
+    gesture = { kind: 'resize', id: e.pointerId, index: selected, corner: handle.dataset.corner!, orig: structuredClone(it), before: snap() };
+    capture(handle, e.pointerId);
+    liftItem(selected);
+    updateSelection();
+  });
+  selectionEl.addEventListener('pointermove', onMove);
+  const endResize = (e: PointerEvent) => {
+    const g = gesture;
+    if (g?.kind !== 'resize' || e.pointerId !== g.id) return;
+    gesture = null;
+    pushUndo(g.before);
+    changed();
+    dropItem();
+    syncUi();
+  };
+  selectionEl.addEventListener('pointerup', endResize);
+  selectionEl.addEventListener('pointercancel', endResize);
+
   // Stop iOS from turning touches on the canvas into zoom, selection or the magnifier loupe.
   const block = (e: Event) => e.preventDefault();
-  canvas.addEventListener('touchstart', block, { passive: false });
-  canvas.addEventListener('touchmove', block, { passive: false });
-  canvas.addEventListener('contextmenu', block);
+  for (const t of [canvas, selectionEl]) {
+    t.addEventListener('touchstart', block, { passive: false });
+    t.addEventListener('touchmove', block, { passive: false });
+    t.addEventListener('contextmenu', block);
+  }
 
   // ---- toolbar
+  // While typing, toolbar buttons must not take the focus away (that would close the keyboard).
+  el.querySelector('.bar')!.addEventListener('mousedown', (e) => {
+    if (editing && (e.target as HTMLElement).closest('button')) e.preventDefault();
+  });
   el.addEventListener('click', async (e) => {
     const btn = (e.target as HTMLElement).closest('button');
     if (!btn) return;
     if (btn.dataset.side) return setSide(btn.dataset.side as SurfaceKind);
-    if (btn.dataset.tool) {
-      commitText();
-      tool = btn.dataset.tool as Tool;
-      if (tool !== 'move') selected = null;
-    }
+    if (btn.dataset.tool) setTool(btn.dataset.tool as Tool);
     if (btn.dataset.pen) pen = btn.dataset.pen as PenId;
     if (btn.dataset.size) sizeMul = Number(btn.dataset.size);
-    if (btn.dataset.tsize) textSize = Number(btn.dataset.tsize);
+    if (btn.dataset.tsize) {
+      textSize = Number(btn.dataset.tsize);
+      styleText({ size: textSize }, 'size');
+    }
+    if (btn.dataset.emode) eraseMode = btn.dataset.emode as EraseMode;
+    if (btn.dataset.esize) eraseR = Number(btn.dataset.esize);
     if (btn.dataset.ink) setColor(btn.dataset.ink);
     if (btn.dataset.preset !== undefined) {
       const p = presetById(btn.dataset.preset || null);
+      checkpoint();
       draft.front.preset = p?.id ?? null;
-      mountPreset(presetLayer, draft.front.preset);
+      draft.front.background = null;
+      mountBg();
       if (p) setColor(p.ink);
       changed();
     }
@@ -747,17 +1164,15 @@ function showEditor(draft: Draft): void {
         showList();
         return;
       case 'undo':
-        commitText();
-        if (current) break;
-        items().pop();
-        selected = null;
-        redraw();
-        changed();
+        undo();
         break;
-      case 'clear': {
+      case 'redo':
+        redo();
+        break;
+      case 'clear':
         commitText();
-        const label = side === 'front' ? S.editor.front : S.editor.backSide;
-        if (items().length && confirm(S.editor.confirmClear(label))) {
+        if (items().length) {
+          checkpoint();
           surface().items = [];
           selected = null;
           resetClock();
@@ -765,22 +1180,54 @@ function showEditor(draft: Draft): void {
           changed();
         }
         break;
-      }
       case 'delete-item':
-        if (selected !== null) {
-          items().splice(selected, 1);
+        deleteSelected();
+        break;
+      case 'edit-text': {
+        const it = selected !== null ? items()[selected] : undefined;
+        if (it?.kind === 'text') {
+          const i = selected!;
+          tool = 'text';
           selected = null;
+          openText(it, i);
+        }
+        break;
+      }
+      case 'to-back':
+        if (selected !== null && selected > 0) {
+          checkpoint();
+          const [it] = items().splice(selected, 1);
+          items().unshift(it);
+          selected = 0;
           redraw();
           changed();
         }
         break;
+      case 'as-background': {
+        const it = selected !== null ? items()[selected] : undefined;
+        if (it?.kind === 'image' && side === 'front') {
+          checkpoint();
+          items().splice(selected!, 1);
+          draft.front.background = it.src;
+          selected = null;
+          mountBg();
+          redraw();
+          changed();
+        }
+        break;
+      }
+      case 'text-done':
+        commitText();
+        break;
       case 'extend':
+        checkpoint();
         surface().h = Math.min(MAX_H, surface().h + EXTEND_H);
         layout();
         changed();
         break;
       case 'shrink':
         if (canShrink()) {
+          checkpoint();
           surface().h -= EXTEND_H;
           layout();
           changed();
@@ -788,6 +1235,9 @@ function showEditor(draft: Draft): void {
         break;
       case 'designs':
         showDesigns = !showDesigns;
+        break;
+      case 'bg-photo':
+        $<HTMLInputElement>('.pick-bg').click();
         break;
       case 'image':
         $<HTMLInputElement>('.pick-image').click();
@@ -811,14 +1261,18 @@ function showEditor(draft: Draft): void {
     syncUi();
   });
 
+  function deleteSelected(): void {
+    if (selected === null) return;
+    checkpoint();
+    items().splice(selected, 1);
+    selected = null;
+    redraw();
+    changed();
+    syncUi();
+  }
   function setColor(c: string): void {
     color = c;
-    const it = selected !== null ? items()[selected] : undefined;
-    if (tool === 'move' && it?.kind === 'text') {
-      it.color = c;
-      redraw();
-      changed();
-    }
+    styleText({ color: c }, 'color');
   }
   $<HTMLInputElement>('.inks input[type="color"]').addEventListener('input', (e) => {
     setColor((e.target as HTMLInputElement).value);
@@ -826,45 +1280,95 @@ function showEditor(draft: Draft): void {
   });
   $<HTMLSelectElement>('select.font').addEventListener('change', (e) => {
     font = (e.target as HTMLSelectElement).value as FontId;
+    styleText({ font }, 'font');
   });
   $<HTMLInputElement>('input.finger').addEventListener('change', (e) => {
     fingerDraws = (e.target as HTMLInputElement).checked;
     localStorage.setItem('hl-finger', fingerDraws ? '1' : '0');
   });
-  $<HTMLInputElement>('.pick-image').addEventListener('change', async (e) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
+  const pickFile = (sel: string, fn: (file: File) => Promise<void>) =>
+    $<HTMLInputElement>(sel).addEventListener('change', async (e) => {
+      const input = e.target as HTMLInputElement;
+      const file = input.files?.[0];
+      input.value = '';
+      if (file) await fn(file);
+      syncUi();
+    });
+  pickFile('.pick-image', async (file) => {
+    commitText();
     const img = await readImage(file, 1400);
     const w = Math.min(600, CANVAS_W - 2 * GUIDES.marginX);
     const hgt = (w * img.h) / img.w;
     const viewMid = (scroller.getBoundingClientRect().top + scroller.clientHeight / 2 - sheet.getBoundingClientRect().top) / k;
     const item: ImageItem = {
       kind: 'image', src: img.src, w, h: hgt, x: (CANVAS_W - w) / 2,
-      y: Math.min(Math.max(0, viewMid - hgt / 2), surface().h - hgt), t: clock(),
+      y: Math.round(Math.min(Math.max(0, viewMid - hgt / 2), surface().h - hgt)), t: clock(),
     };
     await preloadImages([item]);
+    checkpoint();
     items().push(item);
     tool = 'move';
     selected = items().length - 1;
     redraw();
     changed();
-    syncUi();
   });
-  $<HTMLInputElement>('.pick-photo').addEventListener('change', async (e) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
+  pickFile('.pick-photo', async (file) => {
     draft.photo = (await readImage(file, 1600)).src;
     changed();
-    syncUi();
+  });
+  pickFile('.pick-bg', async (file) => {
+    const src = (await readImage(file, 1600)).src;
+    checkpoint();
+    draft.front.background = src;
+    mountBg();
+    changed();
   });
   nameInput.addEventListener('input', () => {
     draft.name = nameInput.value;
     changed();
   });
+
+  // ---- keyboard (laptop)
+  const onKey = (e: KeyboardEvent) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'z' && !isTyping(e.target)) {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+      syncUi();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'y' && !isTyping(e.target)) {
+      e.preventDefault();
+      redo();
+      syncUi();
+      return;
+    }
+    if (isTyping(e.target) || mod) return;
+    if (e.key === 'Escape') {
+      selected = null;
+      syncUi();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null && tool === 'move') {
+      e.preventDefault();
+      deleteSelected();
+    } else if (e.key.startsWith('Arrow') && selected !== null && tool === 'move') {
+      e.preventDefault();
+      const it = items()[selected] as ImageItem | TextItem;
+      const step = e.shiftKey ? 20 : 2;
+      checkpoint('nudge');
+      it.x += e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      it.y += e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      redraw();
+      changed();
+      updateSelection();
+    } else {
+      const t = ({ p: 'pen', t: 'text', e: 'erase', m: 'move', v: 'move' } as Record<string, Tool>)[e.key.toLowerCase()];
+      if (t) {
+        setTool(t);
+        syncUi();
+      }
+    }
+  };
 
   const save = async (btn: HTMLButtonElement) => {
     const name = nameInput.value.trim();
@@ -903,14 +1407,16 @@ function showEditor(draft: Draft): void {
     if (document.visibilityState === 'hidden') void flush();
   };
   window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', onHide);
   teardown = () => {
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onHide);
     stopMomentum();
   };
 
-  mountPreset(presetLayer, side === 'front' ? draft.front.preset : null);
+  mountBg();
   resetClock();
   layout();
   syncUi();
