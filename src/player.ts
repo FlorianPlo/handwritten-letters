@@ -1,25 +1,26 @@
 import type { ReplayConfig } from './config';
-import type { SurfaceCanvas } from './render';
-import { buildTimeline, easeIn, type Timeline } from './timeline';
-import type { Stroke } from './types';
+import { textBox, type SurfaceCanvas } from './render';
+import { buildTimeline, type Timeline } from './timeline';
+import { easeIn } from './timeline';
+import type { Item } from './types';
 
-/** Replays strokes progressively, point by point, on a SurfaceCanvas. */
+/** Replays items progressively (point by point, letter by letter) on a SurfaceCanvas. */
 export class Player {
   readonly timeline: Timeline;
   private raf = 0;
   private startAt = 0;
   private idx = 0;
-  private lastCount = -1;
+  private lastAmount = -1;
   onEnd?: () => void;
-  /** Called with the logical position of the pen while writing (for auto-scrolling). */
-  onPen?: (x: number, y: number) => void;
+  /** Logical y of what's being written right now (for auto-scrolling). */
+  onPen?: (y: number) => void;
 
   constructor(
     private sc: SurfaceCanvas,
-    private strokes: Stroke[],
+    private items: Item[],
     private cfg: ReplayConfig,
   ) {
-    this.timeline = buildTimeline(strokes, cfg);
+    this.timeline = buildTimeline(items, cfg);
   }
 
   play(): void {
@@ -27,17 +28,16 @@ export class Player {
     this.sc.clearBaked();
     this.sc.frame();
     this.idx = 0;
-    this.lastCount = -1;
+    this.lastAmount = -1;
     this.startAt = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
 
-  /** Show everything at once. */
   skip(): void {
     this.stop();
-    this.sc.bakeAll(this.strokes);
+    this.sc.bakeAll(this.items);
     this.sc.frame();
-    this.idx = this.strokes.length;
+    this.idx = this.items.length;
     this.onEnd?.();
   }
 
@@ -52,17 +52,15 @@ export class Player {
 
   private tick = (now: number): void => {
     const v = easeIn(now - this.startAt, this.cfg.easeInMs);
-    const tl = this.timeline.strokes;
+    const tl = this.timeline.items;
     let changed = false;
 
-    // Bake every stroke that has finished by now.
     while (this.idx < tl.length) {
-      const ts = tl[this.idx];
-      const end = ts.start + (ts.times.at(-1) ?? 0);
-      if (v < end) break;
-      this.sc.bake(this.strokes[this.idx]);
+      const ti = tl[this.idx];
+      if (v < ti.start + (ti.times.at(-1) ?? 0)) break;
+      this.sc.bake(this.items[this.idx]);
       this.idx++;
-      this.lastCount = -1;
+      this.lastAmount = -1;
       changed = true;
     }
 
@@ -73,29 +71,39 @@ export class Player {
       return;
     }
 
-    const ts = tl[this.idx];
-    const local = v - ts.start;
-    let count = 0;
+    const item = this.items[this.idx];
+    const ti = tl[this.idx];
+    const local = v - ti.start;
+    let amount = 0;
     if (local >= 0) {
-      // binary search: number of points with time <= local
-      let lo = 0;
-      let hi = ts.times.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (ts.times[mid] <= local) lo = mid + 1;
-        else hi = mid;
+      if (item.kind === 'image') {
+        const end = ti.times.at(-1) || 1;
+        amount = Math.round(Math.min(1, local / end) * 50) / 50;
+      } else {
+        let lo = 0;
+        let hi = ti.times.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ti.times[mid] <= local) lo = mid + 1;
+          else hi = mid;
+        }
+        amount = Math.max(1, lo);
       }
-      count = Math.max(1, lo);
     }
-    if (changed || count !== this.lastCount) {
-      this.lastCount = count;
-      const stroke = this.strokes[this.idx];
-      this.sc.frame(count ? stroke : undefined, count, false);
-      if (count) {
-        const pt = stroke.points[count - 1];
-        this.onPen?.(pt[0], pt[1]);
-      }
+    if (changed || amount !== this.lastAmount) {
+      this.lastAmount = amount;
+      this.sc.frame(amount ? item : undefined, amount);
+      if (amount) this.onPen?.(penY(item, amount));
     }
     this.raf = requestAnimationFrame(this.tick);
   };
+}
+
+function penY(item: Item, amount: number): number {
+  if (item.kind === 'stroke') return item.points[Math.min(amount, item.points.length) - 1][1];
+  if (item.kind === 'text') {
+    const b = textBox(item);
+    return b.y + b.h * Math.min(1, amount / Math.max(1, item.text.length));
+  }
+  return item.y + item.h / 2;
 }

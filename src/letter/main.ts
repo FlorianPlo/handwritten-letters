@@ -1,106 +1,257 @@
 import '../base.css';
 import './letter.css';
-import { BACK_REPLAY, CANVAS_W } from '../config';
+import { BACK_REPLAY, CANVAS_W, CARD_MAX_W, PAGE_GUTTER } from '../config';
 import { Player } from '../player';
-import { SurfaceCanvas } from '../render';
+import { mountPreset } from '../presets';
+import { preloadImages, SurfaceCanvas } from '../render';
+import { loadLetter } from '../store';
 import { S } from '../strings';
 import type { Letter } from '../types';
-
-// Milestone-1 version: landing → front → tap → replay. Plane, 3D flip, photo come next.
 
 const app = document.getElementById('app')!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function codeFromPath(): string {
-  const m = location.pathname.match(/^\/l\/([^/]+)/);
-  return m ? decodeURIComponent(m[1]).toLowerCase() : '';
+function codeFromHash(): string {
+  return decodeURIComponent(location.hash.slice(1)).trim().toLowerCase();
 }
 
-function askCode(msg = ''): void {
+function askCode(message = ''): void {
   app.innerHTML = `
-    <div class="center"><div>
-      ${msg ? `<h1>${esc(msg)}</h1>` : ''}
-      <form><input type="text" placeholder="${S.letter.codeLabel}" autocapitalize="off" required /><button class="primary">${S.letter.codeSubmit}</button></form>
-    </div></div>`;
+    <main class="center"><div class="ask">
+      ${message ? `<h1>${esc(message)}</h1><p class="muted">${S.letter.notFoundHint}</p>` : ''}
+      <form class="row"><input type="text" placeholder="${S.letter.codeLabel}" autocapitalize="off" autocomplete="off" required /><button class="primary">${S.letter.codeSubmit}</button></form>
+    </div></main>`;
   app.querySelector('form')!.addEventListener('submit', (e) => {
     e.preventDefault();
-    const code = (app.querySelector('input') as HTMLInputElement).value.trim().toLowerCase();
-    if (code) location.href = `/l/${encodeURIComponent(code)}`;
+    let code = (app.querySelector('input') as HTMLInputElement).value.trim();
+    code = code.includes('#') ? code.split('#').pop()! : code;
+    if (code) location.hash = encodeURIComponent(code.toLowerCase());
   });
 }
 
-async function load(code: string): Promise<void> {
-  app.innerHTML = `<div class="center"><p class="muted">${S.letter.loading}</p></div>`;
-  const res = await fetch(`/danke/api/letter/${encodeURIComponent(code)}`);
-  if (res.status === 429) return askCode(S.letter.tooMany);
-  if (!res.ok) return askCode(S.letter.notFound);
-  const letter = (await res.json()) as Letter;
-  landing(letter);
+async function start(): Promise<void> {
+  const code = codeFromHash();
+  if (!code) return askCode();
+  app.innerHTML = `<main class="center"><p class="muted">${S.letter.loading}</p></main>`;
+  const letter = await loadLetter(code);
+  if (!letter) return askCode(S.letter.notFound);
+  await preloadImages([...letter.front.items, ...letter.back.items]);
+  // The preview inside the editor skips the landing screen.
+  if (code.startsWith('draft:')) showCard(letter, false);
+  else landing(letter);
 }
 
 function landing(l: Letter): void {
   app.innerHTML = `
-    <div class="center"><div>
-      <h1>${esc(S.letter.landed(l.name))}</h1>
-      <button class="primary">${S.letter.open}</button>
-    </div></div>`;
-  app.querySelector('button')!.addEventListener('click', () => front(l));
+    <main class="center landing">
+      <div>
+        <h1>${esc(S.letter.landed(l.name))}</h1>
+        <button class="primary open">${S.letter.open}</button>
+      </div>
+    </main>`;
+  app.querySelector('.open')!.addEventListener('click', () => showCard(l, true));
 }
 
-function cardWidth(): number {
-  return Math.min(window.innerWidth - 24, 540);
-}
+// ---------------------------------------------------------------- card
 
-function front(l: Letter): void {
+function showCard(l: Letter, animateIn: boolean): void {
+  const cardW = Math.min(window.innerWidth - 2 * PAGE_GUTTER, CARD_MAX_W);
+  const frontH = (cardW * l.front.h) / CANVAS_W;
+  const backH = (cardW * l.back.h) / CANVAS_W;
+
   app.innerHTML = `
-    <div class="stage">
-      <div class="card"><canvas></canvas></div>
+    <main class="stage">
+      <div class="scene" style="width:${cardW}px">
+        <div class="shadow"></div>
+        <div class="flipper" style="height:${frontH}px">
+          <div class="face front" style="height:${frontH}px">
+            <div class="preset-layer"></div>
+            <canvas></canvas>
+            <div class="shade"></div>
+          </div>
+          <div class="face back">
+            <canvas></canvas>
+            <div class="shade"></div>
+          </div>
+        </div>
+      </div>
       <p class="hint">${S.letter.flipHint}</p>
-    </div>`;
-  const sc = new SurfaceCanvas(app.querySelector('canvas')!);
-  sc.resize(cardWidth(), l.front.h);
-  sc.bakeAll(l.front.strokes);
-  sc.frame();
-  app.querySelector('.card')!.addEventListener('click', () => back(l));
-}
-
-function back(l: Letter): void {
-  app.innerHTML = `
-    <div class="stage">
-      <div class="card"><canvas></canvas></div>
-      <div class="controls">
+      <div class="controls" hidden>
         <button data-act="skip">${S.letter.skip}</button>
         <button data-act="replay" hidden>${S.letter.replay}</button>
+        <button class="ghost" data-act="front">${S.letter.turnBack}</button>
       </div>
-      <p class="footer">${S.letter.footer}</p>
-    </div>`;
-  const w = cardWidth();
-  const sc = new SurfaceCanvas(app.querySelector('canvas')!);
-  sc.resize(w, l.back.h);
+      ${l.photo ? `<figure class="photo" hidden><img alt="" decoding="async" loading="lazy" src="${l.photo}" /></figure>` : ''}
+      <p class="footer" hidden>${esc(S.letter.footer)}</p>
+    </main>`;
+
+  const $ = <T extends HTMLElement = HTMLElement>(sel: string) => app.querySelector(sel) as T;
+  const scene = $('.scene');
+  const flipper = $('.flipper');
+  const shadow = $('.shadow');
+  const shades = app.querySelectorAll<HTMLElement>('.shade');
+  const hint = $('.hint');
+  const controls = $('.controls');
+  const skipBtn = $<HTMLButtonElement>('[data-act="skip"]');
+  const replayBtn = $<HTMLButtonElement>('[data-act="replay"]');
+  const frontBtn = $<HTMLButtonElement>('[data-act="front"]');
+  const photo = app.querySelector<HTMLElement>('.photo');
+  const footer = $('.footer');
+
+  // Front: finished card.
+  mountPreset($('.front .preset-layer'), l.front.preset);
+  const front = new SurfaceCanvas(app.querySelector('.front canvas')!);
+  front.resize(cardW, l.front.h);
+  front.bakeAll(l.front.items);
+  front.frame();
+
+  // Back: written by the player.
+  const back = new SurfaceCanvas(app.querySelector('.back canvas')!);
+  back.resize(cardW, l.back.h);
+  back.frame();
   const cfg = reduced ? { ...BACK_REPLAY, minMs: 0, maxMs: 4000 } : BACK_REPLAY;
-  const player = new Player(sc, l.back.strokes, cfg);
-  const canvasTop = (app.querySelector('canvas') as HTMLElement).getBoundingClientRect().top + scrollY;
-  player.onPen = (_x, y) => {
-    const target = canvasTop + (y * w) / CANVAS_W - innerHeight * 0.55;
+  const player = new Player(back, l.back.items, cfg);
+  let started = false;
+
+  const showEnd = (on: boolean) => {
+    skipBtn.hidden = on;
+    replayBtn.hidden = !on;
+    footer.hidden = !on;
+    if (photo) photo.hidden = !on;
+    if (on && !reduced) {
+      for (const el of [photo, footer]) {
+        el?.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: 'ease-out' });
+      }
+    }
+  };
+  player.onEnd = () => showEnd(true);
+  player.onPen = (y) => {
+    const top = back.canvas.getBoundingClientRect().top + scrollY;
+    const target = top + (y * cardW) / CANVAS_W - innerHeight * 0.6;
     if (target > scrollY) scrollTo(0, scrollY + (target - scrollY) * 0.08);
   };
-  const skipBtn = app.querySelector('[data-act="skip"]') as HTMLButtonElement;
-  const replayBtn = app.querySelector('[data-act="replay"]') as HTMLButtonElement;
-  player.onEnd = () => {
-    skipBtn.hidden = true;
-    replayBtn.hidden = false;
+
+  // ---- flip physics: angle 0 = front, ±180 = back
+  let angle = 0;
+  let raf = 0;
+  const render = () => {
+    const rad = (angle * Math.PI) / 180;
+    const lift = Math.abs(Math.sin(rad));
+    // Lifted towards the viewer and tilted a little while turning, like a card picked up by its edge.
+    flipper.style.transform = `translateZ(${lift * 60}px) rotateY(${angle}deg) rotateX(${-lift * 6}deg) rotateZ(${Math.sin(rad) * 1.5}deg)`;
+    const sweep = (((angle % 180) + 180) % 180) / 180;
+    shades.forEach((s) => {
+      s.style.opacity = String(lift * 0.55);
+      s.style.backgroundPosition = `${sweep * 100}% 0`;
+    });
+    shadow.style.transform = `translateY(${lift * 24}px) scaleX(${0.2 + 0.8 * Math.abs(Math.cos(rad))})`;
+    shadow.style.opacity = String(0.35 + lift * 0.25);
   };
-  skipBtn.onclick = () => player.skip();
-  replayBtn.onclick = () => {
-    skipBtn.hidden = false;
-    replayBtn.hidden = true;
-    scrollTo(0, 0);
-    player.play();
+  const isBack = (a: number) => Math.abs(Math.abs(a) - 180) < 1;
+
+  const settle = (target: number) => {
+    const showingBack = isBack(target);
+    hint.hidden = true;
+    flipper.style.height = `${showingBack ? backH : frontH}px`;
+    frontBtn.hidden = !showingBack;
+    if (showingBack && !started) {
+      started = true;
+      controls.hidden = false;
+      // Let the card finish growing before the pen starts.
+      setTimeout(() => player.play(), reduced ? 0 : 450);
+    }
   };
-  player.play();
+
+  const springTo = (target: number, v0 = 0) => {
+    cancelAnimationFrame(raf);
+    if (reduced) {
+      angle = target;
+      render();
+      return settle(target);
+    }
+    let v = v0; // deg/s
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.032, (now - last) / 1000);
+      last = now;
+      v += (-170 * (angle - target) - 21 * v) * dt;
+      angle += v * dt;
+      if (Math.abs(angle - target) < 0.05 && Math.abs(v) < 0.5) {
+        angle = target;
+        render();
+        return settle(target);
+      }
+      render();
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+
+  // Drag follows the finger; release snaps with the throw's momentum. A tap flips.
+  let drag: { id: number; x: number; a0: number; lastX: number; lastT: number; v: number; moved: boolean } | null = null;
+  scene.addEventListener('pointerdown', (e) => {
+    if (drag) return;
+    cancelAnimationFrame(raf);
+    drag = { id: e.pointerId, x: e.clientX, a0: angle, lastX: e.clientX, lastT: e.timeStamp, v: 0, moved: false };
+    try {
+      scene.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  });
+  scene.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 6) drag.moved = true;
+    if (!drag.moved || reduced) return;
+    angle = drag.a0 - (dx / cardW) * 200;
+    const dt = Math.max(1, e.timeStamp - drag.lastT);
+    drag.v = 0.7 * ((-(e.clientX - drag.lastX) / cardW) * 200 * (1000 / dt)) + 0.3 * drag.v;
+    drag.lastX = e.clientX;
+    drag.lastT = e.timeStamp;
+    render();
+  });
+  const release = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!d.moved || reduced) {
+      if (e.type === 'pointercancel') return springTo(d.a0);
+      return springTo(isBack(d.a0) ? 0 : 180);
+    }
+    const projected = angle + d.v * 0.18;
+    const target = [-180, 0, 180].reduce((best, t) => (Math.abs(t - projected) < Math.abs(best - projected) ? t : best), 0);
+    springTo(target, d.v);
+  };
+  scene.addEventListener('pointerup', release);
+  scene.addEventListener('pointercancel', release);
+
+  controls.addEventListener('click', (e) => {
+    const act = (e.target as HTMLElement).closest('button')?.dataset.act;
+    if (act === 'skip') player.skip();
+    if (act === 'replay') {
+      showEnd(false);
+      scene.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      player.play();
+    }
+    if (act === 'front') {
+      scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+      springTo(0);
+    }
+  });
+
+  render();
+  if (animateIn && !reduced) {
+    scene.animate(
+      [
+        { opacity: 0, transform: 'translateY(40px) scale(0.92) rotate(-2deg)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 800, easing: 'cubic-bezier(.2,.8,.2,1)' },
+    );
+  }
 }
 
-const code = codeFromPath();
-if (code) load(code);
-else askCode();
+window.addEventListener('hashchange', () => void start());
+void start();

@@ -1,0 +1,3 @@
+.home { min-height: 100dvh; display: grid; align-content: center; gap: 8px; }
+.home h1 { font-size: 2rem; font-weight: 600; margin: 0; }
+.home p { font-size: 1.1rem; line-height: 1.5; max-width: 34ch; color: var(--ink-soft); margin: 0 0 16px; }

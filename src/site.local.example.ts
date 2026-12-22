@@ -2,9 +2,8 @@
 import type { SiteConfig } from './site.config';
 
 const local: Partial<SiteConfig> = {
-  publicOrigin: 'https://example.com',
   recipients: ['Anna', 'Ben', 'Clara'],
-  signature: 'Frohe Weihnachten – Alex',
+  signature: 'Merry Christmas – Alex',
 };
 
 export default local;

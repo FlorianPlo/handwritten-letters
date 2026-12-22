@@ -2,10 +2,11 @@
   --paper: #fcfaf4;
   --bg: #f4f1ea;
   --ink: #1b2a4a;
-  --ink-soft: rgba(27, 42, 74, 0.6);
-  --line: rgba(27, 42, 74, 0.12);
-  --accent: #1b2a4a;
+  --ink-soft: rgba(27, 42, 74, 0.62);
+  --line: rgba(27, 42, 74, 0.14);
   --radius: 10px;
+  /* Same outer spacing on phone, iPad and laptop (matches PAGE_GUTTER in config.ts). */
+  --gutter: 16px;
   font-family: system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   color: var(--ink);
   background: var(--bg);
@@ -13,23 +14,40 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-button, input { font: inherit; color: inherit; }
-button {
+button, input, select { font: inherit; color: inherit; }
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
   border: 1px solid var(--line);
   background: #fff;
   border-radius: var(--radius);
-  padding: 0.5em 0.9em;
+  padding: 0 14px;
   cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-button:disabled { opacity: 0.45; cursor: default; }
-button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
-button.ghost { background: transparent; border-color: transparent; }
-input[type='text'], input[type='password'] {
+button:disabled { opacity: 0.4; cursor: default; }
+.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+.ghost { background: transparent; border-color: transparent; }
+input[type='text'], select {
+  min-height: 40px;
   border: 1px solid var(--line);
   background: #fff;
   border-radius: var(--radius);
-  padding: 0.5em 0.75em;
+  padding: 0 12px;
 }
 .muted { color: var(--ink-soft); font-size: 0.9em; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spacer { flex: 1; }
+.page {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: max(24px, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right)) 48px max(var(--gutter), env(safe-area-inset-left));
+}
+[hidden] { display: none !important; }

@@ -1,20 +1,14 @@
 import { getStroke } from 'perfect-freehand';
-import { CANVAS_W } from './config';
+import { CANVAS_W, FONTS, TEXT_LINE } from './config';
 import { PENS } from './pens';
-import type { Stroke } from './types';
+import type { ImageItem, Item, StrokeItem, TextItem } from './types';
 
 /** Apple Pencil pressure sits mostly around 0.2–0.5; lift it a little so lines aren't too thin. */
 function mapPressure(p: number): number {
   return Math.min(1, Math.max(0.05, Math.pow(p, 0.75)));
 }
 
-/** Draws the first `count` points of a stroke in logical coordinates (ctx must already be scaled). */
-export function drawStroke(
-  ctx: CanvasRenderingContext2D,
-  stroke: Stroke,
-  count = stroke.points.length,
-  complete = true,
-): void {
+export function drawStroke(ctx: CanvasRenderingContext2D, stroke: StrokeItem, count = stroke.points.length, complete = true): void {
   const n = Math.min(count, stroke.points.length);
   if (n === 0) return;
   const input: number[][] = new Array(n);
@@ -22,12 +16,7 @@ export function drawStroke(
     const [x, y, , p] = stroke.points[i];
     input[i] = [x, y, mapPressure(p)];
   }
-  const outline = getStroke(input, {
-    ...PENS[stroke.pen].opts,
-    size: stroke.size,
-    simulatePressure: false,
-    last: complete,
-  });
+  const outline = getStroke(input, { ...PENS[stroke.pen].opts, size: stroke.size, simulatePressure: false, last: complete });
   if (outline.length < 2) return;
   ctx.fillStyle = stroke.color;
   ctx.beginPath();
@@ -41,12 +30,119 @@ export function drawStroke(
   ctx.fill();
 }
 
+// ---------------------------------------------------------------- text
+
+/** Shared context for measuring text. measureText ignores transforms, so sizes are in logical units. */
+const measureCtx = document.createElement('canvas').getContext('2d')!;
+
+export function fontCss(item: Pick<TextItem, 'size' | 'font'>): string {
+  return `${item.size}px ${FONTS[item.font].css}`;
+}
+
+export interface TextLine {
+  text: string;
+  start: number;
+}
+
+/** Greedy word wrap that keeps track of character offsets (for typing replay). */
+export function layoutText(item: TextItem): TextLine[] {
+  measureCtx.font = fontCss(item);
+  const lines: TextLine[] = [];
+  let idx = 0;
+  for (const para of item.text.split('\n')) {
+    let line = '';
+    let lineStart = idx;
+    for (const w of para.split(/(\s+)/)) {
+      if (!w) continue;
+      if (line && !/^\s+$/.test(w) && measureCtx.measureText(line + w).width > item.w) {
+        lines.push({ text: line, start: lineStart });
+        lineStart += line.length;
+        line = w;
+      } else line += w;
+    }
+    lines.push({ text: line, start: lineStart });
+    idx += para.length + 1;
+  }
+  return lines;
+}
+
+/** Baseline offset of the first line, matching how a <textarea> with the same line-height lays it out. */
+export function firstBaseline(item: Pick<TextItem, 'size' | 'font'>): number {
+  measureCtx.font = fontCss(item);
+  const m = measureCtx.measureText('Hg');
+  const asc = m.fontBoundingBoxAscent || item.size * 0.8;
+  const desc = m.fontBoundingBoxDescent || item.size * 0.2;
+  return (item.size * TEXT_LINE - (asc + desc)) / 2 + asc;
+}
+
+export function textBox(item: TextItem): { x: number; y: number; w: number; h: number } {
+  return { x: item.x, y: item.y, w: item.w, h: Math.max(1, layoutText(item).length) * item.size * TEXT_LINE };
+}
+
+export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, chars = item.text.length): void {
+  ctx.font = fontCss(item);
+  ctx.fillStyle = item.color;
+  ctx.textBaseline = 'alphabetic';
+  const lh = item.size * TEXT_LINE;
+  const base = firstBaseline(item);
+  layoutText(item).forEach((ln, i) => {
+    const n = Math.min(ln.text.length, chars - ln.start);
+    if (n > 0) ctx.fillText(ln.text.slice(0, n), item.x, item.y + base + i * lh);
+  });
+}
+
+// ---------------------------------------------------------------- images
+
+const images = new Map<string, HTMLImageElement>();
+
+export function imageFor(src: string): HTMLImageElement {
+  let im = images.get(src);
+  if (!im) {
+    im = new Image();
+    im.src = src;
+    images.set(src, im);
+  }
+  return im;
+}
+
+export async function preloadImages(items: Item[]): Promise<void> {
+  await Promise.all(
+    items
+      .filter((i): i is ImageItem => i.kind === 'image')
+      .map((i) => {
+        const im = imageFor(i.src);
+        return im.complete && im.naturalWidth ? undefined : im.decode().catch(() => {});
+      }),
+  );
+}
+
+export function drawImageItem(ctx: CanvasRenderingContext2D, item: ImageItem, alpha = 1): void {
+  const im = imageFor(item.src);
+  if (!im.complete || !im.naturalWidth) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(im, item.x, item.y, item.w, item.h);
+  ctx.restore();
+}
+
+/**
+ * Draws an item fully, or partly: `amount` is the number of points (stroke),
+ * characters (text) or the opacity (image).
+ */
+export function drawItem(ctx: CanvasRenderingContext2D, item: Item, amount?: number): void {
+  if (item.kind === 'stroke') drawStroke(ctx, item, amount ?? item.points.length, amount === undefined);
+  else if (item.kind === 'text') drawText(ctx, item, amount);
+  else drawImageItem(ctx, item, amount ?? 1);
+}
+
+// ---------------------------------------------------------------- canvas
+
 /** Biggest canvas iOS Safari reliably handles, in device pixels. */
 const MAX_PIXELS = 14_000_000;
 
 /**
- * A canvas showing one surface, with an offscreen "baked" layer for finished strokes.
- * Each frame blits the baked layer and draws at most one live stroke on top.
+ * A canvas showing one surface, with an offscreen "baked" layer for finished items.
+ * Each frame blits the baked layer and draws at most one live item on top.
  */
 export class SurfaceCanvas {
   readonly canvas: HTMLCanvasElement;
@@ -56,6 +152,7 @@ export class SurfaceCanvas {
   /** device px per logical unit */
   private k = 1;
   h = 0;
+  cssW = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -63,18 +160,16 @@ export class SurfaceCanvas {
     this.bctx = this.baked.getContext('2d')!;
   }
 
-  /** Size to a CSS width; height follows from the surface's logical height. */
   resize(cssW: number, h: number): void {
     this.h = h;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.cssW = cssW;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     let k = (cssW / CANVAS_W) * dpr;
     while (CANVAS_W * k * h * k > MAX_PIXELS) k *= 0.9;
     this.k = k;
-    const pw = Math.round(CANVAS_W * k);
-    const ph = Math.round(h * k);
     for (const c of [this.canvas, this.baked]) {
-      c.width = pw;
-      c.height = ph;
+      c.width = Math.round(CANVAS_W * k);
+      c.height = Math.round(h * k);
     }
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${(cssW * h) / CANVAS_W}px`;
@@ -85,24 +180,24 @@ export class SurfaceCanvas {
     this.bctx.clearRect(0, 0, this.baked.width, this.baked.height);
   }
 
-  bake(stroke: Stroke): void {
+  bake(item: Item): void {
     this.bctx.setTransform(this.k, 0, 0, this.k, 0, 0);
-    drawStroke(this.bctx, stroke);
+    drawItem(this.bctx, item);
   }
 
-  bakeAll(strokes: Stroke[]): void {
+  bakeAll(items: Item[]): void {
     this.clearBaked();
-    for (const s of strokes) this.bake(s);
+    for (const it of items) this.bake(it);
   }
 
-  frame(live?: Stroke, count?: number, complete = false): void {
+  frame(live?: Item, amount?: number): void {
     const { ctx } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.drawImage(this.baked, 0, 0);
     if (live) {
       ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
-      drawStroke(ctx, live, count, complete);
+      drawItem(ctx, live, amount);
     }
   }
 }
