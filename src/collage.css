@@ -1,0 +1,139 @@
+/* Covers the card at the card's own ratio, so the cut-outs stay in place if the front is made longer. */
+.collage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 100%;
+  min-width: 100%;
+  aspect-ratio: 1000 / 1414;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+.preset-layer .collage > .layer { position: absolute; object-fit: fill; will-change: transform; }
+
+.layer.sway { transform-origin: 50% 92%; animation: c-sway 5.5s ease-in-out var(--d) infinite alternate; }
+.layer.bob { animation: c-bob 4s ease-in-out var(--d) infinite alternate; }
+.layer.box { transform-origin: 50% 90%; animation: c-box 3.2s ease-in-out infinite; }
+.layer.headbang { transform-origin: 45% 92%; animation: c-headbang 2.6s ease-in-out infinite; }
+.layer.drive { animation: c-drive 11s linear infinite; }
+.layer.beat { animation: c-beat 2.4s ease-in-out infinite; }
+.layer.peek { animation: c-peek 8s cubic-bezier(0.3, 0, 0.2, 1) infinite; }
+
+/* Someone from the photo: lifts off exactly where they sit, grows, and settles back in. */
+.layer.star { animation: c-star 12s ease-in-out infinite; }
+
+.layer.swell { transform-origin: 50% 98%; animation: c-swell 9s ease-in-out infinite; }
+.layer.spin { animation: c-spin 26s linear infinite; }
+.layer.fuse { transform-origin: 45% 60%; animation: c-fuse 7s linear infinite; }
+.layer.walk { transform-origin: 50% 95%; animation: c-walk 9s ease-in-out infinite; }
+/* On a thread from the top edge. */
+.layer.hang { transform-origin: 50% 0; animation: c-hang 4.6s ease-in-out var(--d) infinite alternate; }
+.layer.selfie { transform-origin: 0% 100%; animation: c-selfie 6s ease-in-out infinite; }
+
+/* On the beat, together with the dancers (112 bpm). */
+.layer.groove { transform-origin: 50% 88%; animation: c-groove 1.0714s ease-in-out var(--d) infinite alternate; }
+.preset-layer .collage > .dance { position: absolute; inset: 0; width: 100%; height: 100%; }
+@keyframes c-groove { from { transform: rotate(-1.3deg); } 50% { transform: translateY(0.9%); } to { transform: rotate(1.3deg); } }
+
+@keyframes c-swell {
+  0%, 12%, 100% { transform: none; }
+  24% { transform: scale(1.2) rotate(-1.5deg); }
+  32%, 48% { transform: scale(1.17) rotate(1.5deg); }
+  40%, 56% { transform: scale(1.18) rotate(-1.5deg); }
+  72% { transform: none; }
+}
+@keyframes c-spin { to { transform: rotate(360deg); } }
+/* Trembles more and more, swells, pops, and is back. */
+@keyframes c-fuse {
+  0%, 30% { transform: none; opacity: 1; }
+  34%, 42%, 50% { transform: rotate(-2deg); }
+  38%, 46%, 54% { transform: rotate(2deg); }
+  57%, 63%, 69% { transform: scale(1.06) rotate(-5deg); }
+  60%, 66%, 72% { transform: scale(1.1) rotate(5deg); }
+  78% { transform: scale(0.88); opacity: 1; animation-timing-function: ease-out; }
+  84% { transform: scale(1.7); opacity: 0; }
+  85% { transform: scale(0); opacity: 0; animation-timing-function: cubic-bezier(0.2, 1.4, 0.4, 1); }
+  95%, 100% { transform: none; opacity: 1; }
+}
+@keyframes c-walk {
+  0%, 100% { transform: translate(-22%, -4%) rotate(-2deg); }
+  12%, 37% { transform: translate(-4%, -1%) rotate(2.5deg); }
+  25% { transform: translate(14%, 1%) rotate(-2.5deg); }
+  50%, 58% { transform: translate(38%, 4%) rotate(2deg); }
+  70%, 90% { transform: translate(10%, 0) rotate(-2.5deg); }
+  80% { transform: translate(-6%, -2%) rotate(2.5deg); }
+}
+@keyframes c-hang { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes c-selfie { 0%, 100% { transform: none; } 30% { transform: scale(1.05) rotate(1.6deg); } 45%, 60% { transform: scale(1.07) rotate(-0.6deg); } 52% { transform: scale(1.085) rotate(0.4deg); } }
+
+@keyframes c-star {
+  0%, 9% { opacity: 0; transform: none; }
+  12% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  21% { opacity: 1; transform: translate(78%, -3%) scale(2.35) rotate(-3deg); }
+  26% { transform: translate(78%, -1%) scale(2.15) rotate(2deg); }
+  38%, 62% { transform: translate(78%, -3%) scale(2.2) rotate(-2.5deg); }
+  50%, 74% { transform: translate(78%, -1%) scale(2.15) rotate(2.5deg); animation-timing-function: ease-in-out; }
+  84% { opacity: 1; transform: none; }
+  88%, 100% { opacity: 0; transform: none; }
+}
+@keyframes c-sway { from { transform: rotate(-2.2deg); } to { transform: rotate(2.2deg); } }
+@keyframes c-bob { from { transform: translateY(-2%) rotate(-1.2deg); } to { transform: translateY(2%) rotate(1.2deg); } }
+@keyframes c-box {
+  0%, 44%, 100% { transform: none; }
+  50% { transform: translate(5%, -1.5%) rotate(5deg); }
+  56% { transform: translate(-1%, 0) rotate(-2deg); }
+  63% { transform: translate(6%, -2%) rotate(6deg); }
+  74% { transform: none; }
+}
+@keyframes c-headbang {
+  0%, 40%, 100% { transform: none; }
+  48%, 64%, 80% { transform: rotate(7deg) translateY(1.5%); }
+  56%, 72%, 88% { transform: rotate(-3deg) translateY(-1%); }
+}
+/* In from the corner, a rumbling stop, and off again. */
+@keyframes c-drive {
+  0% { transform: translate(110%, -110%); animation-timing-function: cubic-bezier(0.1, 0.7, 0.3, 1); }
+  14% { transform: translate(-3%, 3%); }
+  18% { transform: none; }
+  30%, 50%, 70% { transform: translate(0.7%, 0.5%); }
+  40%, 60%, 80% { transform: translate(-0.6%, -0.6%); }
+  86% { transform: translate(-3%, 3%); animation-timing-function: cubic-bezier(0.7, 0, 0.9, 0.4); }
+  96%, 100% { transform: translate(110%, -110%); }
+}
+@keyframes c-beat { 0%, 60%, 100% { transform: none; } 15% { transform: scale(1.09); } 30% { transform: scale(0.98); } 42% { transform: scale(1.05); } }
+@keyframes c-peek { 0%, 8%, 100% { transform: translateY(95%); } 20%, 88% { transform: none; } 26%, 40% { transform: translateY(5%) rotate(-1.5deg); } 33%, 47% { transform: rotate(1.5deg); } }
+
+.flair, .flair > i { position: absolute; pointer-events: none; }
+.flair { inset: 0; }
+.flair .glow {
+  left: 12%; top: -18%; width: 78%; aspect-ratio: 1;
+  background: radial-gradient(circle, rgba(255, 226, 160, 0.6), rgba(255, 180, 90, 0.2) 35%, rgba(255, 170, 80, 0) 68%);
+  animation: c-glow 5s ease-in-out infinite alternate;
+}
+/* Soft light travelling from the warm corner to the cold one. */
+.flair .beam {
+  left: -60%; top: -30%; width: 42%; height: 160%;
+  background: linear-gradient(90deg, rgba(255, 236, 200, 0), rgba(255, 240, 210, 0.58) 50%, rgba(255, 255, 255, 0));
+  transform: rotate(24deg);
+  animation: c-beam 9s ease-in-out infinite;
+}
+.flair .beam.late { width: 12%; animation-delay: 0.5s; }
+.flair .spark { aspect-ratio: 1; border-radius: 50%; animation: var(--t) var(--d) infinite; }
+.flair .gold { background: radial-gradient(circle, #fff8dc 0 12%, rgba(255, 214, 120, 0.75) 26%, rgba(255, 190, 80, 0) 68%); animation-name: c-gold; animation-timing-function: ease-in-out; }
+.flair .snow { background: radial-gradient(circle, #fff 30%, rgba(255, 255, 255, 0) 72%); animation-name: c-snow; animation-timing-function: linear; }
+
+.flair .bubbles { background: radial-gradient(circle at 35% 30%, #fff 0 9%, rgba(255, 255, 255, 0.14) 22% 52%, rgba(255, 255, 255, 0.8) 62%, rgba(255, 255, 255, 0) 70%); animation-name: c-bubbles; animation-timing-function: linear; }
+@keyframes c-bubbles { 0% { opacity: 0; transform: translate(0, 700%) scale(0.7); } 20%, 75% { opacity: 0.85; } 50% { transform: translate(60%, -100%); } 100% { opacity: 0; transform: translate(0, -900%) scale(1.25); } }
+
+@keyframes c-glow { from { opacity: 0.45; transform: scale(0.94); } to { opacity: 1; transform: scale(1.06); } }
+@keyframes c-beam { 0%, 12% { transform: translateX(0) rotate(24deg); } 62%, 100% { transform: translateX(480%) rotate(24deg); } }
+.flair .beam.late { animation-name: c-beam-late; }
+@keyframes c-beam-late { 0%, 12% { transform: translateX(0) rotate(24deg); } 62%, 100% { transform: translateX(1680%) rotate(24deg); } }
+@keyframes c-gold { 0%, 100% { opacity: 0; transform: translateY(60%) scale(0.5); } 50% { opacity: 1; transform: translateY(-140%) scale(1.15); } }
+@keyframes c-snow { 0% { opacity: 0; transform: translate(0, -500%); } 20%, 80% { opacity: 0.9; } 100% { opacity: 0; transform: translate(260%, 1300%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .collage .layer, .flair > i { animation: none; }
+  .collage .layer.star { opacity: 0; }
+  .flair .beam { display: none; }
+}

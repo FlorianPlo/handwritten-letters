@@ -9,7 +9,7 @@ export const EXTEND_H = 707;
 export const MAX_H = PAGE_H * 3;
 
 /** Writing guides (only shown while writing, never to the recipient). */
-export const GUIDES = { marginX: 80, top: 150, line: 100 };
+export const GUIDES = { marginX: 60, top: 110, line: 72 };
 
 /** Same outer spacing on every page and every screen size (CSS px). */
 export const PAGE_GUTTER = 16;
@@ -69,9 +69,9 @@ export interface ReplayConfig {
 export const BACK_REPLAY: ReplayConfig = {
   pauseCapMs: 250,
   typingGapCapMs: 350,
-  speedUp: 3.5,
-  minMs: 15_000,
-  maxMs: 45_000,
+  speedUp: 6,
+  minMs: 20_000,
+  maxMs: 30_000,
   easeInMs: 1000,
   imageFadeMs: 600,
 };

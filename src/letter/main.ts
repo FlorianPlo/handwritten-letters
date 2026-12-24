@@ -2,6 +2,7 @@ import '../base.css';
 import './letter.css';
 import { BACK_REPLAY, CANVAS_W, CARD_MAX_W, PAGE_GUTTER } from '../config';
 import { Player } from '../player';
+import { holdFlow, stirFlow } from '../flow';
 import { mountBackground } from '../presets';
 import { preloadImages, SurfaceCanvas } from '../render';
 import { loadLetter } from '../store';
@@ -60,6 +61,9 @@ function showCard(l: Letter, animateIn: boolean): void {
   const frontH = (cardW * l.front.h) / CANVAS_W;
   const backH = (cardW * l.back.h) / CANVAS_W;
 
+  /** Swiping this front moves its pictures; only a tap turns the card. */
+  const flows = l.front.flair === 'flow' && !!l.front.layers?.length && !reduced;
+
   app.innerHTML = `
     <main class="stage">
       <div class="scene" style="width:${cardW}px">
@@ -76,7 +80,7 @@ function showCard(l: Letter, animateIn: boolean): void {
           </div>
         </div>
       </div>
-      <p class="hint">${S.letter.flipHint}</p>
+      <p class="hint">${flows ? S.letter.flowHint : S.letter.flipHint}</p>
       <div class="controls" hidden>
         <button data-act="skip">${S.letter.skip}</button>
         <button data-act="replay" hidden>${S.letter.replay}</button>
@@ -101,13 +105,13 @@ function showCard(l: Letter, animateIn: boolean): void {
 
   // Front: finished card.
   mountBackground($('.front .preset-layer'), l.front);
-  const front = new SurfaceCanvas(app.querySelector('.front canvas')!);
+  const front = new SurfaceCanvas(app.querySelector('.front > canvas')!);
   front.resize(cardW, l.front.h);
   front.bakeAll(l.front.items);
   front.frame();
 
   // Back: written by the player.
-  const back = new SurfaceCanvas(app.querySelector('.back canvas')!);
+  const back = new SurfaceCanvas(app.querySelector('.back > canvas')!);
   back.resize(cardW, l.back.h);
   back.frame();
   const cfg = reduced ? { ...BACK_REPLAY, minMs: 0, maxMs: 4000 } : BACK_REPLAY;
@@ -152,7 +156,8 @@ function showCard(l: Letter, animateIn: boolean): void {
 
   const settle = (target: number) => {
     const showingBack = isBack(target);
-    hint.hidden = true;
+    // After a swipe through the pictures it still has to say how to turn the card.
+    if (showingBack || !flows) hint.hidden = true;
     flipper.style.height = `${showingBack ? backH : frontH}px`;
     frontBtn.hidden = !showingBack;
     if (showingBack && !started) {
@@ -171,12 +176,15 @@ function showCard(l: Letter, animateIn: boolean): void {
       return settle(target);
     }
     let v = v0; // deg/s
+    // Turning the card over throws its pictures along.
+    const throws = flows && Math.abs(target - angle) > 90;
     let last = performance.now();
     const step = (now: number) => {
       const dt = Math.min(0.032, (now - last) / 1000);
       last = now;
       v += (-170 * (angle - target) - 21 * v) * dt;
       angle += v * dt;
+      if (throws) stirFlow(v * dt * 3);
       if (Math.abs(angle - target) < 0.05 && Math.abs(v) < 0.5) {
         angle = target;
         render();
@@ -194,6 +202,7 @@ function showCard(l: Letter, animateIn: boolean): void {
     if (drag) return;
     cancelAnimationFrame(raf);
     drag = { id: e.pointerId, x: e.clientX, a0: angle, lastX: e.clientX, lastT: e.timeStamp, v: 0, moved: false };
+    holdFlow(true);
     try {
       scene.setPointerCapture(e.pointerId);
     } catch {
@@ -206,7 +215,10 @@ function showCard(l: Letter, animateIn: boolean): void {
     if (Math.abs(dx) > 6) drag.moved = true;
     if (!drag.moved || reduced) return;
     // The edge under the finger comes towards the viewer, like turning a real card.
-    angle = drag.a0 + (dx / cardW) * 200;
+    const swiping = flows && !isBack(drag.a0);
+    if (swiping) stirFlow(((e.clientX - drag.lastX) / cardW) * CANVAS_W);
+    // Pictures that flow take the swipe; the card itself only gives a little.
+    angle = drag.a0 + (swiping ? 14 * Math.tanh((dx / cardW) * 1.5) : (dx / cardW) * 200);
     const dt = Math.max(1, e.timeStamp - drag.lastT);
     drag.v = 0.7 * (((e.clientX - drag.lastX) / cardW) * 200 * (1000 / dt)) + 0.3 * drag.v;
     drag.lastX = e.clientX;
@@ -217,10 +229,12 @@ function showCard(l: Letter, animateIn: boolean): void {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
+    holdFlow(false);
     if (!d.moved || reduced) {
       if (e.type === 'pointercancel') return springTo(d.a0);
       return springTo(isBack(d.a0) ? 0 : -180);
     }
+    if (flows && !isBack(d.a0)) d.v = 0;
     const projected = angle + d.v * 0.18;
     const target = [-180, 0, 180].reduce((best, t) => (Math.abs(t - projected) < Math.abs(best - projected) ? t : best), 0);
     springTo(target, d.v);

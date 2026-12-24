@@ -192,6 +192,8 @@ interface Snapshot {
   h: number;
   preset: string | null;
   background: string | null;
+  layers: Surface['layers'];
+  flair: Surface['flair'];
 }
 
 const isTyping = (t: EventTarget | null) =>
@@ -365,7 +367,7 @@ function showEditor(draft: Draft): void {
   };
   const snap = (): Snapshot => {
     const s = surface();
-    return { items: s.items.map((i) => ({ ...i })), h: s.h, preset: s.preset ?? null, background: s.background ?? null };
+    return { items: s.items.map((i) => ({ ...i })), h: s.h, preset: s.preset ?? null, background: s.background ?? null, layers: s.layers ?? null, flair: s.flair ?? null };
   };
   let lastKey = '';
   let lastKeyAt = 0;
@@ -393,6 +395,8 @@ function showEditor(draft: Draft): void {
     surf.h = s.h;
     surf.preset = s.preset;
     surf.background = s.background;
+    surf.layers = s.layers;
+    surf.flair = s.flair;
     selected = null;
     mountBg();
     layout();
@@ -1153,6 +1157,7 @@ function showEditor(draft: Draft): void {
       checkpoint();
       draft.front.preset = p?.id ?? null;
       draft.front.background = null;
+      draft.front.layers = null;
       mountBg();
       if (p) setColor(p.ink);
       changed();
@@ -1209,6 +1214,7 @@ function showEditor(draft: Draft): void {
           checkpoint();
           items().splice(selected!, 1);
           draft.front.background = it.src;
+          draft.front.layers = null;
           selected = null;
           mountBg();
           redraw();
@@ -1320,6 +1326,7 @@ function showEditor(draft: Draft): void {
     const src = (await readImage(file, 1600)).src;
     checkpoint();
     draft.front.background = src;
+    draft.front.layers = null;
     mountBg();
     changed();
   });

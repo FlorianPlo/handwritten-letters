@@ -4,6 +4,11 @@
  * Animations are SMIL inside the SVG; they're left out for thumbnails and reduced motion.
  * The middle of each card is kept calm, so there's room for a name or a few words.
  */
+import { mountCollage } from './collage';
+import { mountDance } from './dance';
+import { mountFlow } from './flow';
+import { mountMolten } from './molten';
+import { mountShore } from './shore';
 import type { Surface } from './types';
 
 export type PresetGroup = 'winter' | 'birthday' | 'simple';
@@ -409,8 +414,13 @@ export function presetMarkup(id: string | null | undefined, animated = true): st
 }
 
 /** Puts a surface's background (a design or a full-card photo) behind it. */
-export function mountBackground(el: HTMLElement, s: Pick<Surface, 'preset' | 'background'>, animated = true): void {
-  if (s.background) {
+export function mountBackground(el: HTMLElement, s: Pick<Surface, 'preset' | 'background' | 'layers' | 'flair'>, animated = true): void {
+  if (s.background && s.layers?.length && s.flair === 'molten') mountMolten(el, s.background, s.layers);
+  else if (s.background && s.layers?.length && s.flair === 'flow') mountFlow(el, s.background, s.layers);
+  else if (s.background && s.layers?.length && s.flair === 'shore') mountShore(el, s.background, s.layers);
+  else if (s.background && s.layers?.length && s.flair === 'dance') mountDance(el, s.background, s.layers);
+  else if (s.background && s.layers?.length) mountCollage(el, s.background, s.layers, s.flair ?? 'snow');
+  else if (s.background) {
     el.innerHTML = '';
     const img = document.createElement('img');
     img.alt = '';

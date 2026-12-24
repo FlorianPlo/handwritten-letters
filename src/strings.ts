@@ -106,6 +106,7 @@ export const S = {
     landed: (name: string) => `Something landed for you, ${name}.`,
     open: 'Open',
     flipHint: 'Tap or swipe to turn over',
+    flowHint: 'Swipe through the pictures, tap to turn over',
     skip: 'Skip',
     replay: 'Replay',
     turnBack: 'Front',

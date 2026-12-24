@@ -1,0 +1,13 @@
+.molten {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #040100;
+}
+.molten > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

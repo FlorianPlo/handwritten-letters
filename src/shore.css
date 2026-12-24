@@ -1,0 +1,13 @@
+.shore {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #4fa3b1;
+}
+.shore > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
