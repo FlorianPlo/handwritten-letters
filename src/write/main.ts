@@ -12,7 +12,7 @@ import { imageFor, preloadImages, setLiveImage, SurfaceCanvas, textBox } from '.
 import { imageCanvas, itemHit, rubImage, rubStroke, rubText } from './erase';
 import { SITE } from '../site.config';
 import {
-  copyText, download, drafts, letterFile, letterStore, letterUrl, normalizeDraft,
+  copyText, download, drafts, isEmptyDraft, letterFile, letterStore, letterUrl, normalizeDraft,
   type Draft, type LetterStore,
 } from '../store';
 import { fmtDuration, S } from '../strings';
@@ -78,7 +78,7 @@ async function showList(): Promise<void> {
   for (const name of SITE.recipients) rows.set(slugify(name), { slug: slugify(name), name });
   for (const d of [...mirrored, ...local]) {
     const prev = rows.get(d.slug);
-    if (prev?.draft && prev.draft.updatedAt > d.updatedAt) continue;
+    if (prev?.draft && (isEmptyDraft(d) || (!isEmptyDraft(prev.draft) && prev.draft.updatedAt > d.updatedAt))) continue;
     rows.set(d.slug, { ...prev, slug: d.slug, name: d.name || prev?.name || d.slug, draft: d });
   }
   for (const m of saved) {
@@ -169,7 +169,7 @@ async function showList(): Promise<void> {
 async function openEditor(slug: string, name: string, savedId?: string): Promise<void> {
   let draft = await drafts.get(slug);
   const mirrored = (await store.listDrafts().catch(() => [] as Draft[])).find((d) => d.slug === slug);
-  if (mirrored && (!draft || mirrored.updatedAt > draft.updatedAt)) draft = mirrored;
+  if (mirrored && (!draft || isEmptyDraft(draft) || mirrored.updatedAt > draft.updatedAt)) draft = mirrored;
   if (!draft && savedId) {
     try {
       const l = await store.get(savedId);
@@ -333,6 +333,8 @@ function showEditor(draft: Draft): void {
   const syncToServer = async () => {
     clearTimeout(syncTimer);
     if (store.mode !== 'server') return;
+    // Never overwrite the copy on the computer with an empty draft.
+    if (isEmptyDraft(draft)) return;
     try {
       await store.putDraft(draft);
       synced = true;

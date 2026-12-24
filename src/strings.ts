@@ -36,7 +36,8 @@ export const S = {
     open: 'Open',
     download: 'Letter file',
     remove: 'Delete',
-    confirmRemove: (name: string) => `Delete the letter to ${name}? Its link stops working.`,
+    confirmRemove: (name: string) =>
+      `Delete the WHOLE letter to ${name}, front and back? Its link stops working.\n\nTo only redo the writing, open the letter and use Clear instead.`,
     backup: 'Download backup',
     importBackup: 'Import backup',
     imported: (n: number) => `Imported ${n} drafts.`,

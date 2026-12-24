@@ -17,6 +17,11 @@ export interface Draft {
   updatedAt: number;
 }
 
+/** A draft with nothing on it. It must never replace one that has content. */
+export function isEmptyDraft(d: Draft): boolean {
+  return !d.front.items.length && !d.back.items.length && !d.front.background && !d.front.preset && !d.photo;
+}
+
 export function normalizeDraft(d: Draft): Draft {
   return { ...d, front: normalizeSurface(d.front), back: normalizeSurface(d.back), photo: d.photo ?? null };
 }
