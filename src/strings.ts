@@ -1,5 +1,3 @@
-import { SITE } from './site.config';
-
 /** All visible text in one place. Translate here. */
 export const S = {
   pens: { fountain: 'Fountain pen', fineliner: 'Fineliner', brush: 'Brush' },
@@ -111,7 +109,8 @@ export const S = {
     skip: 'Skip',
     replay: 'Replay',
     turnBack: 'Front',
-    footer: SITE.signature,
+    /** Optional line under every letter. Keep personal settings out of here: this file is public. */
+    footer: '',
   },
 };
 

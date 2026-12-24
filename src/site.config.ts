@@ -6,13 +6,10 @@
 export interface SiteConfig {
   /** People shown as ready-made entries on the write page. */
   recipients: string[];
-  /** Optional line under every letter (empty = none). */
-  signature: string;
 }
 
 const defaults: SiteConfig = {
   recipients: ['Anna', 'Ben', 'Clara'],
-  signature: '',
 };
 
 const local = import.meta.glob<{ default: Partial<SiteConfig> }>('./site.local.ts', { eager: true });

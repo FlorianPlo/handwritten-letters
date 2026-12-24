@@ -7,7 +7,7 @@ itself, stroke by stroke, in your real order and rhythm.
 - **Write page** (`write/`): pen, text and images; three pen types, colour picker, ready-made
   card designs for the front, an end photo, phone-sized preview, autosave.
 - **Letter page** (`letter/#<code>`): landing screen → front of the card → turn it over with a
-  tap or a swipe → the back writes itself → photo and signature.
+  tap or a swipe → the back writes itself → the end photo.
 - **Replay timing**: real timing inside each stroke, long pauses cut short, the whole letter
   scaled to a target length (`BACK_REPLAY` in `src/config.ts`). Recordings are stored raw,
   so you can change timing and design later without rewriting anything.
@@ -76,8 +76,8 @@ Letters in `letters/` are gitignored and never published that way; use `public/l
 
 ## Personal settings
 
-Copy `src/site.local.example.ts` to `src/site.local.ts` and set the names that appear on the write page
-and the signature under every letter. The file is gitignored.
+Copy `src/site.local.example.ts` to `src/site.local.ts` and set the names that appear on the write page.
+The file is gitignored, and only the write page uses it.
 
 ## Configuration
 
