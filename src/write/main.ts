@@ -202,14 +202,23 @@ const isTyping = (t: EventTarget | null) =>
 function showEditor(draft: Draft): void {
   clearView();
   let side: SurfaceKind = draft.back.items.length || draft.front.items.length ? 'back' : 'front';
-  let tool: Tool = 'pen';
-  let pen: PenId = 'fountain';
-  let sizeMul = 1;
-  let color: string = DEFAULT_INK;
-  let font: FontId = 'hand';
-  let textSize: number = TEXT_SIZES[1].size;
-  let eraseMode: EraseMode = 'detail';
-  let eraseR: number = ERASER_SIZES[1].r;
+  // Pen, size, colour etc. survive a reload (Safari reloads tabs now and then).
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('hl-tools') ?? '{}') as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  })();
+  const pick = <T,>(v: unknown, ok: (x: unknown) => boolean, fallback: T): T => (ok(v) ? (v as T) : fallback);
+  let tool = pick<Tool>(saved.tool, (x) => ['pen', 'text', 'erase'].includes(x as string), 'pen');
+  let pen = pick<PenId>(saved.pen, (x) => typeof x === 'string' && x in PENS, 'fountain');
+  let sizeMul: number = pick(saved.sizeMul, (x) => SIZES.some((s) => s.mul === x), 1);
+  let color: string = pick(saved.color, (x) => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x), DEFAULT_INK);
+  let font = pick<FontId>(saved.font, (x) => typeof x === 'string' && x in FONTS, 'hand');
+  let textSize: number = pick(saved.textSize, (x) => typeof x === 'number' && x > 0, TEXT_SIZES[1].size);
+  let eraseMode = pick<EraseMode>(saved.eraseMode, (x) => x === 'detail' || x === 'object', 'detail');
+  let eraseR: number = pick(saved.eraseR, (x) => ERASER_SIZES.some((s) => s.r === x), ERASER_SIZES[1].r);
   let fingerDraws = localStorage.getItem('hl-finger') === '1';
   let selected: number | null = null;
   let showDesigns = false;
@@ -463,6 +472,7 @@ function showEditor(draft: Draft): void {
 
   let bgShown: string | null | undefined;
   const syncUi = () => {
+    localStorage.setItem('hl-tools', JSON.stringify({ tool, pen, sizeMul, color, font, textSize, eraseMode, eraseR }));
     const mark = (sel: string, on: (b: HTMLElement) => boolean) =>
       el.querySelectorAll<HTMLElement>(sel).forEach((b) => b.classList.toggle('on', on(b)));
     const front = draft.front;
