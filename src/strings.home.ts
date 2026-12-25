@@ -49,7 +49,7 @@ export const H = {
     },
   ],
 
-  footer: { home: 'Start page', privacy: 'Privacy', imprint: 'Imprint', code: 'Code on GitHub' },
+  footer: { home: 'Start page', privacy: 'Privacy', imprint: 'Imprint', code: 'Code on GitHub', cards: 'Card pictures' },
 
   privacy: {
     title: 'Privacy',

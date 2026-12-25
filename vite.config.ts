@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => ({
   build: {
     // The try-out never overwrites a build that's meant for uploading.
     outDir: mode === 'try' ? 'dist-try' : 'dist',
+    // Small pictures stay files, so the letter page doesn't carry the design list along.
+    assetsInlineLimit: 0,
     rollupOptions: {
       input: {
         home: resolve(import.meta.dirname, 'index.html'),

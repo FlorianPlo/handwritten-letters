@@ -4,6 +4,7 @@
  * Animations are SMIL inside the SVG; they're left out for thumbnails and reduced motion.
  * The middle of each card is kept calm, so there's room for a name or a few words.
  */
+import { ART, artUrl } from './cards';
 import { mountCollage } from './collage';
 import { mountDance } from './dance';
 import { mountFlow } from './flow';
@@ -12,13 +13,17 @@ import { mountShore } from './shore';
 import { formatOf } from './format';
 import type { CardFormat, Surface } from './types';
 
-export type PresetGroup = 'winter' | 'birthday' | 'simple';
+export type PresetGroup = 'love' | 'birthday' | 'wedding' | 'thinking' | 'winter' | 'simple';
 
-export interface Preset {
+/** What the write page needs to know about a design, drawn or picture. */
+export interface Design {
   id: string;
   group: PresetGroup;
   ink: string;
   dark: boolean;
+}
+
+interface Preset extends Design {
   /** `h` is the card height: 1414 for portrait, 707 for landscape. */
   svg: (animated: boolean, h: number) => string;
   /** Landscape: which part of the portrait drawing to show (its top edge). Without it, `svg` draws for `h` itself. */
@@ -159,7 +164,7 @@ function confetti(seed: number, count: number, colors: string[], animated: boole
 
 // ---------------------------------------------------------------- designs
 
-export const PRESETS: Preset[] = [
+const PRESETS: Preset[] = [
   {
     id: 'night',
     group: 'winter',
@@ -407,8 +412,16 @@ export const PRESETS: Preset[] = [
   },
 ];
 
-export function presetById(id: string | null | undefined): Preset | undefined {
-  return PRESETS.find((p) => p.id === id);
+/** A picture as a design. Not animated means it's for the list of designs, so the small file is enough. */
+const artMarkup = (id: string, format: CardFormat, small: boolean) => {
+  // Chosen for the other format: show the middle of that picture.
+  const other = format === 'portrait' ? 'landscape' : 'portrait';
+  return `<img src="${artUrl(id, format, small) ?? artUrl(id, other, small)}" alt="" decoding="async" />`;
+};
+const artById = (id: string | null | undefined) => ART.find((a) => a.id === id);
+
+export function presetById(id: string | null | undefined): Design | undefined {
+  return artById(id) ?? PRESETS.find((p) => p.id === id);
 }
 
 /**
@@ -416,7 +429,8 @@ export function presetById(id: string | null | undefined): Preset | undefined {
  * don't point at each other's gradients and masks.
  */
 export function presetMarkup(id: string | null | undefined, animated = true, format: CardFormat = 'portrait'): string {
-  const p = presetById(id);
+  if (artById(id)) return artMarkup(id!, format, !animated);
+  const p = PRESETS.find((x) => x.id === id);
   if (!p) return '';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const u = Math.random().toString(36).slice(2, 8);
@@ -429,16 +443,21 @@ export function presetMarkup(id: string | null | undefined, animated = true, for
     .replace(/url\(#([^)]+)\)/g, `url(#$1-${u})`);
 }
 
+const GROUPS: PresetGroup[] = ['love', 'birthday', 'wedding', 'thinking', 'winter', 'simple'];
+
 /** Designs that are offered for a format. */
-export function presetsFor(format: CardFormat): Preset[] {
-  void format;
-  return PRESETS;
+export function presetsFor(format: CardFormat): Design[] {
+  const all: Design[] = [...ART.filter((a) => artUrl(a.id, format)), ...PRESETS];
+  return GROUPS.flatMap((g) => all.filter((d) => d.group === g));
 }
 
 /** Resolves once the design can be shown without popping in. */
 export async function preloadPreset(id: string | null | undefined, format: CardFormat = 'portrait'): Promise<void> {
-  void id;
-  void format;
+  const src = artById(id) && artMarkup(id!, format, false).match(/src="([^"]+)"/)?.[1];
+  if (!src) return;
+  const im = new Image();
+  im.src = src;
+  await im.decode().catch(() => {});
 }
 
 /** Puts a surface's background (a design or a full-card photo) behind it. */
