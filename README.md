@@ -4,18 +4,21 @@ Write a letter by hand – on an iPad with an Apple Pencil, with a finger, a mou
 and send each person a private link. They open it, turn the card over, and watch the letter write
 itself, stroke by stroke, in your real order and rhythm.
 
-- **Write page** (`write/`): pen, text and images; three pen types, colour picker, ready-made
-  card designs for the front, an end photo, phone-sized preview, autosave.
+- **Write page** (`write/`): portrait or landscape card; pen, text and images; three pen types, colour
+  picker, ready-made card designs for the front, an end photo, phone-sized preview, autosave.
+  A new visitor starts with one empty letter.
 - **Letter page** (`letter/#<code>`): landing screen → front of the card → turn it over with a
   tap or a swipe → the back writes itself → the end photo.
 - **Replay timing**: real timing inside each stroke, long pauses cut short, the whole letter
   scaled to a target length (`BACK_REPLAY` in `src/config.ts`). Recordings are stored raw,
   so you can change timing and design later without rewriting anything.
-- **Static and private**: it's a plain static site, no server or database. Each letter is published
-  as a file encrypted with its own random code. The code is in the link, never sent to the server
-  (it's after the `#`), and without it the file can't be found or read.
+- **Private**: each letter is a file encrypted with its own random code. The code is in the link, never
+  sent to the server (it's after the `#`), and without it the file can't be found or read.
+- **Static, with an optional link service**: the site itself is plain files. Without the service you publish
+  letters by hand (below). With it, the write page gets a **Create link** button that uploads the
+  encrypted letter, see [Sending by link](#sending-by-link).
 
-All text is in `src/strings.ts`, if you want another language.
+All text is in `src/strings.ts`, `src/strings.home.ts` and `src/strings.link.ts`, if you want another language.
 
 ## Try it
 
@@ -33,7 +36,21 @@ Run `npm run dev` on your computer, put the iPad on the same Wi-Fi, and open
 On macOS you may need to allow the app running the dev server under
 System Settings → Privacy & Security → Local Network.
 
-The Pencil draws and fingers scroll. Without a Pencil, turn on **Finger draws** (then two fingers scroll).
+The Pencil draws and fingers scroll. Without a Pencil, turn on **Finger draws** in the **⋯** menu (then two
+fingers scroll). On phones it's on from the start.
+
+### Trying it like the public site, with links
+
+```bash
+npm --prefix worker ci
+```
+
+```bash
+npm run try
+```
+
+This builds the site, runs the link service on your computer and prints an https address for the iPad.
+Safari warns about the certificate, because your computer made it itself. Nothing leaves your network.
 
 ## Where letters are saved
 
@@ -41,10 +58,18 @@ The Pencil draws and fingers scroll. Without a Pencil, turn on **Finger draws** 
 |---|---|
 | `npm run dev` | as JSON files in `letters/` on that computer (drafts in `letters/drafts/`). Gitignored. |
 | any hosted copy (e.g. the GitHub Pages demo) | only in that browser. **Letter file** downloads the encrypted file for publishing. |
+| a hosted copy with the link service | in that browser. **Create link** also uploads an encrypted copy, for one year or until you delete it. |
 
 The write page also has **Download backup** / **Import backup** for everything in the browser.
 
-## Publishing your letters
+## Sending by link
+
+`worker/` is a small Cloudflare Worker that stores encrypted letters. It never gets the code, so it can't read
+them. It has a size limit, daily limits, an expiry date, deleting by the sender, and reports from recipients.
+How to set it up and what it costs: [worker/README.md](worker/README.md). The site uses it when it's built with
+`VITE_LINK_API` set to its address; without that, the button isn't there and nothing is uploaded.
+
+## Publishing your letters by hand
 
 The site is static, so it runs on any host. A letter link looks like
 `https://your-site/letter/#anna-k3m9x2p7q4w8z5n6` and only works once the letter's encrypted file is on the site.
@@ -83,8 +108,9 @@ The file is gitignored, and only the write page uses it.
 
 - `src/config.ts` – card size, guide lines, colours, fonts, replay speed
 - `src/presets.ts` – front card designs (SVG, with optional animation)
+- `src/cards.ts` – front card pictures; sources and licences are in [CREDITS.md](CREDITS.md)
 - `src/pens.ts` – pen types (built on [perfect-freehand](https://github.com/steveruizok/perfect-freehand))
-- `src/strings.ts` – all text
+- `src/strings.ts` – text of the write and letter pages; `src/strings.home.ts` start page, privacy and imprint; `src/strings.link.ts` links
 
 ## Project layout
 
@@ -92,12 +118,18 @@ The file is gitignored, and only the write page uses it.
 index.html, src/home.ts          start page
 write/, src/write/               write page
 letter/, src/letter/             letter page (card, flip, replay)
+privacy/, src/privacy.ts         privacy page and imprint
+src/format.ts                    portrait and landscape
+src/share.ts                     talking to the link service
+worker/                          the link service (Cloudflare Worker)
 src/timeline.ts, src/player.ts   replay timing and progressive drawing
 src/render.ts                    drawing strokes, text and images on canvas
 src/crypto.ts                    file names and encryption (AES-GCM, PBKDF2)
 src/store.ts                     saving: browser (IndexedDB) or dev server files
 plugin/letters.ts                dev-server file API + encrypting letters at build time
-examples/demo.json               the example letter (npm run demo regenerates it)
+examples/demo.json               the example letter. npm run demo makes a placeholder; to use your own
+                                 handwriting, see docs/record-example.md
+tests/, worker/test/             npm test, npm run test:worker
 ```
 
 ## Privacy notes
