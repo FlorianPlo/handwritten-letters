@@ -48,6 +48,23 @@ async function keyFor(code: string, salt: Uint8Array<ArrayBuffer>): Promise<Cryp
   );
 }
 
+/** What a letter is encrypted with: the code in the link, and the 6 digits if the sender chose some. */
+export function secretFor(code: string, pin?: string): string {
+  return pin ? `${code}:${pin}` : code;
+}
+
+/**
+ * Shows the link service that somebody knows the digits, without telling it the digits or the code.
+ * Whoever only has the service's data can't work back from it, because the code is in it as well.
+ */
+export async function pinProof(code: string, pin: string): Promise<string> {
+  const base = await crypto.subtle.importKey('raw', enc.encode(secretFor(code, pin)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode('handwritten-letters-pin'), iterations: ITERATIONS, hash: 'SHA-256' }, base, 256,
+  );
+  return Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 async function pipe(bytes: Uint8Array<ArrayBuffer>, t: GenericTransformStream): Promise<Uint8Array<ArrayBuffer>> {
   const stream = new Blob([bytes]).stream().pipeThrough(t as unknown as TransformStream<Uint8Array, Uint8Array>);
   return new Uint8Array(await new Response(stream).arrayBuffer());

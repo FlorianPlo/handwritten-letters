@@ -14,6 +14,10 @@ body {
 .center h1 { font-weight: 500; font-size: 1.4rem; line-height: 1.35; max-width: 22ch; margin: 0 auto 20px; }
 .ask { display: grid; gap: 12px; justify-items: center; }
 .ask form { justify-content: center; }
+.pin-text { margin: 0; max-width: 34ch; line-height: 1.45; }
+.pin-text:empty { display: none; }
+#pin-status { color: #9b2c1f; }
+.ask .pin-input { width: 9ch; box-sizing: content-box; min-height: 44px; text-align: center; font-size: 1.3rem; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; }
 .landing .open { min-width: 140px; }
 
 .stage {

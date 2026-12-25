@@ -1,5 +1,5 @@
 import { newCode } from './codes';
-import { cryptoAvailable, fileNameFor, seal, unseal, type Sealed } from './crypto';
+import { cryptoAvailable, fileNameFor, pinProof, seal, secretFor, unseal, type Sealed } from './crypto';
 import { normalizeSurface } from './migrate';
 import type { CardFormat, Letter, LetterInput, LetterMeta, Surface } from './types';
 
@@ -194,8 +194,8 @@ export function letterUrl(code: string): string {
 }
 
 /** The encrypted file a static host serves for this letter. */
-export async function letterFile(letter: Letter): Promise<{ name: string; content: string }> {
-  return { name: `${await fileNameFor(letter.id)}.json`, content: JSON.stringify(await seal(letter, letter.id)) };
+export async function letterFile(letter: Letter, pin?: string): Promise<{ name: string; content: string }> {
+  return { name: `${await fileNameFor(letter.id)}.json`, content: JSON.stringify(await seal(letter, secretFor(letter.id, pin))) };
 }
 
 /** Address of the link service, set when the site is built. Empty: this copy of the site has none. */
@@ -207,14 +207,24 @@ export function linkApi(): string {
 /** The letter may well exist, but nobody could be asked. */
 export class LetterUnreachable extends Error {}
 
+/** The sender protected the letter with 6 digits. */
+export class PinNeeded extends Error {
+  constructor(readonly why: 'ask' | 'wrong' | 'locked', /** Tries left. */ readonly left = 0) {
+    super(why);
+  }
+}
+
 const fromService = new WeakSet<Letter>();
 /** Did this letter come from the link service (and not from this site or this browser)? */
 export function isFromService(l: Letter): boolean {
   return fromService.has(l);
 }
 
-/** Recipient side: find a letter by its code. Throws LetterUnreachable when it can't be looked up right now. */
-export async function loadLetter(code: string): Promise<Letter | null> {
+/**
+ * Recipient side: find a letter by its code. Throws LetterUnreachable when it can't be looked up right now,
+ * and PinNeeded when `pin` is missing or wrong.
+ */
+export async function loadLetter(code: string, pin?: string): Promise<Letter | null> {
   // Preview of an unsaved draft on this device.
   if (code.startsWith('draft:')) {
     const d = await drafts.get(code.slice(6));
@@ -232,7 +242,7 @@ export async function loadLetter(code: string): Promise<Letter | null> {
   let unreachable = false;
   if (cryptoAvailable()) {
     const file = await fileNameFor(code);
-    const open = async (res: Response) => normalizeLetter(await unseal<Letter>((await res.json()) as Sealed, code));
+    const open = async (res: Response, secret = code) => normalizeLetter(await unseal<Letter>((await res.json()) as Sealed, secret));
     // Published, encrypted file on this site.
     const own = await fetch(rootUrl(`letters/${file}.json`), { cache: 'no-store' }).catch(() => null);
     if (!own) unreachable = true;
@@ -246,11 +256,19 @@ export async function loadLetter(code: string): Promise<Letter | null> {
     // Sent through the link service. It only learns the file name, never the code.
     const api = linkApi();
     if (api) {
-      const res = await fetch(`${api}/letters/${file}`, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => null);
+      const headers: Record<string, string> = pin ? { 'X-Pin-Proof': await pinProof(code, pin) } : {};
+      const res = await fetch(`${api}/letters/${file}`, { headers, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => null);
+      if (res && [401, 403, 423].includes(res.status)) {
+        const why = (await res.json().catch(() => null)) as { error?: string; left?: number } | null;
+        if (why?.error === 'pin') throw new PinNeeded('ask');
+        if (why?.error === 'pin-wrong') throw new PinNeeded('wrong', why.left);
+        if (why?.error === 'pin-locked') throw new PinNeeded('locked');
+      }
       if (!res || (!res.ok && res.status !== 404)) unreachable = true;
       if (res?.ok) {
         try {
-          const l = await open(res);
+          // Without the header the letter has no digits (any more), whatever was typed.
+          const l = await open(res, res.headers.get('X-Pin') ? secretFor(code, pin) : code);
           fromService.add(l);
           return l;
         } catch {

@@ -7,7 +7,7 @@ import { holdFlow, stirFlow } from '../flow';
 import { mountBackground, preloadPreset } from '../presets';
 import { preloadImages, SurfaceCanvas } from '../render';
 import { LinkError, sendReport, type Report } from '../share';
-import { isFromService, LetterUnreachable, loadLetter } from '../store';
+import { isFromService, LetterUnreachable, loadLetter, PinNeeded } from '../store';
 import { S } from '../strings';
 import { L } from '../strings.link';
 import type { Letter } from '../types';
@@ -45,14 +45,50 @@ function unreachable(): void {
   app.querySelector('button')!.addEventListener('click', () => void start());
 }
 
-async function start(): Promise<void> {
+/** The sender chose a 6-digit code. */
+function askPin(need: PinNeeded): void {
+  if (need.why === 'locked') {
+    app.innerHTML = `<main class="center"><div class="ask"><h1>${L.letter.pinTitle}</h1><p class="muted pin-text" role="alert">${L.letter.pinLocked}</p></div></main>`;
+    return;
+  }
+  app.innerHTML = `
+    <main class="center"><div class="ask">
+      <h1>${L.letter.pinTitle}</h1>
+      <p class="muted pin-text">${L.letter.pinLead}</p>
+      <form class="row"><input class="pin-input" type="text" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000" aria-label="${L.letter.pinLabel}" aria-describedby="pin-status" required /><button class="primary">${L.letter.pinOpen}</button></form>
+      <p id="pin-status" class="pin-text" role="alert">${need.why === 'wrong' ? L.letter.pinWrong(need.left) : ''}</p>
+    </div></main>`;
+  const input = app.querySelector('input')!;
+  const button = app.querySelector('button')!;
+  input.addEventListener('input', () => {
+    // Also takes "482 913", as the sender sees it.
+    const digits = input.value.replace(/\D/g, '').slice(0, 6);
+    input.value = digits.length > 3 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits;
+    input.setCustomValidity(digits.length === 6 ? '' : L.letter.pinLabel);
+  });
+  input.setCustomValidity(L.letter.pinLabel);
+  app.querySelector('form')!.addEventListener('submit', (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    button.textContent = L.letter.pinChecking;
+    void start(input.value.replace(/\D/g, ''));
+  });
+  input.focus();
+}
+
+/** What was typed to open the letter, for a report that should include everything needed to check it. */
+let usedPin = '';
+
+async function start(pin = ''): Promise<void> {
   const code = codeFromHash();
   if (!code) return askCode();
-  app.innerHTML = `<main class="center"><p class="muted">${S.letter.loading}</p></main>`;
+  if (!pin) app.innerHTML = `<main class="center"><p class="muted">${S.letter.loading}</p></main>`;
+  usedPin = pin;
   let letter: Letter | null;
   try {
-    letter = await loadLetter(code);
+    letter = await loadLetter(code, pin || undefined);
   } catch (err) {
+    if (err instanceof PinNeeded) return askPin(err);
     if (err instanceof LetterUnreachable) return unreachable();
     throw err;
   }
@@ -356,7 +392,7 @@ function openReport(code: string): void {
     const report: Report = { reason: data.get('reason') as Report['reason'] };
     const message = String(data.get('message') ?? '').trim();
     if (message) report.message = message;
-    if (data.get('link')) report.link = location.href;
+    if (data.get('link')) report.link = usedPin ? `${location.href} (code ${usedPin})` : location.href;
     send.disabled = true;
     send.textContent = L.report.sending;
     status.textContent = '';

@@ -13,6 +13,7 @@ Cloudflare's own rate limits can't do (they only know 10 or 60 seconds).
 | What | How long |
 |---|---|
 | The encrypted letter, its expiry date and a SHA-256 of its delete token | 1 year after the last upload, or until the sender deletes it |
+| Letters with a 6-digit code: a SHA-256 of a proof of the code, and the number of wrong tries | as long as the letter |
 | Upload and report counts per person: a hash of the IP address with a random salt | until the end of the UTC day, then counts and salt are deleted |
 | Reports: reason, optional message, and the full link only if the reader ticked the box | 90 days, or until you delete them |
 | Hashes of blocked letters | until you unblock them |
@@ -20,6 +21,11 @@ Cloudflare's own rate limits can't do (they only know 10 or 60 seconds).
 The code writes no addresses, tokens or links to a log, and request logs are switched off in `wrangler.jsonc`.
 Expired letters can't be opened from that moment on; an hourly job deletes them. (Durable Objects keep an internal
 recovery history of up to 30 days, so the owner of the Cloudflare account could in theory restore a deleted day.)
+
+**6-digit codes:** the code is part of the encryption key, and the service only hands out the file to someone who proves
+to know it (`X-Pin-Proof`, a slow hash of the link's code and the digits together, so it says nothing about either).
+That matters because six digits could be tried out quickly by anyone who has both the link and the file. After 10 wrong
+tries in a row the letter stays shut until the sender uploads it again.
 
 **Limits** (`src/config.ts`): 8 MB per letter; per person 5 uploads a minute, 20 a day, 5 reports a day; 2 GB of
 uploads a day for everybody together. Reading isn't limited: the free plan stops at 100,000 requests a day,

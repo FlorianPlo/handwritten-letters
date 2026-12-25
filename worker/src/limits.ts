@@ -4,8 +4,9 @@ import { REPORTS_PER_DAY, UPLOADS_PER_DAY, UPLOADS_PER_MINUTE } from './config';
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * Counts uploads and reports, one instance for the whole service.
- * Nothing in here outlives the UTC day: people are stored as a hash with a random salt, and the
+ * Counts uploads and reports, one instance for the whole service. Letters with 6 digits have an instance
+ * each, which only counts wrong tries (see `tryPin`).
+ * Nothing in the shared one outlives the UTC day: people are stored as a hash with a random salt, and the
  * salt is deleted together with the counts, so afterwards nobody can tell whose hash it was.
  */
 export class Limits extends DurableObject {
@@ -46,6 +47,25 @@ export class Limits extends DurableObject {
     this.sql.exec('INSERT INTO day VALUES (?, ?, 0)', day, salt);
     await this.ctx.storage.setAlarm((day + 1) * DAY);
     return salt;
+  }
+
+  /**
+   * Takes one try at the digits of this letter, before they are compared, so that many requests at once
+   * don't get more. Returns how many are left after this one, or -1 if there was none.
+   */
+  async tryPin(max: number, expiresAt: number): Promise<number> {
+    this.sql.exec('CREATE TABLE IF NOT EXISTS tries (n INTEGER)');
+    const n = Number(this.sql.exec('SELECT count(*) AS n FROM tries').one().n);
+    if (n >= max) return -1;
+    this.sql.exec('INSERT INTO tries VALUES (1)');
+    if (!n) await this.ctx.storage.setAlarm(expiresAt);
+    return max - n - 1;
+  }
+
+  /** The digits were right, or the letter is new or gone. */
+  async forgetTries(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   override async alarm(): Promise<void> {

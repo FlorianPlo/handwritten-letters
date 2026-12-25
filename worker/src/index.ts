@@ -2,7 +2,8 @@
  * Keeps encrypted letters so that they can be sent as a link. It only ever sees the encrypted file:
  * the code that opens it stays behind the # of the link, in the browsers of the two people.
  *
- *   letters/<hash>                  the encrypted file; expiry and hashed delete token in its metadata
+ *   letters/<hash>                  the encrypted file; expiry, hashed delete token and, if the sender chose
+ *                                   6 digits, the hashed proof of them in its metadata
  *   reports/<time>-<random>         a report about a letter
  *   blocked/<hash>                  empty: this letter may not come back
  *   expires/<date>/<key>            empty: what to look at on that day. Lets the cron job find old
@@ -11,7 +12,7 @@
  * Never log anything about a request here (addresses, file names, tokens, links).
  */
 import {
-  CLEAN_BATCH, DAILY_BYTES, LETTER_LIFE, MAX_LETTER_BYTES, MAX_REPORT_BYTES, MIN_ADMIN_TOKEN, REASONS, REPORT_LIFE,
+  CLEAN_BATCH, DAILY_BYTES, LETTER_LIFE, MAX_LETTER_BYTES, MAX_REPORT_BYTES, MIN_ADMIN_TOKEN, PIN_TRIES, REASONS, REPORT_LIFE,
 } from './config';
 import { isSealed } from './sealed';
 import type { Limits } from './limits';
@@ -31,7 +32,7 @@ export interface Env {
 
 /** An answer that ends the request early. */
 class Stop extends Error {
-  constructor(readonly status: number, readonly code: string, readonly headers: Record<string, string> = {}) {
+  constructor(readonly status: number, readonly code: string, readonly headers: Record<string, string> = {}, readonly more: object = {}) {
     super(code);
   }
 }
@@ -55,7 +56,7 @@ export default {
     try {
       res = await route(req, env, !origin || allowed);
     } catch (err) {
-      if (err instanceof Stop) res = reply(err.status, { error: err.code }, err.headers);
+      if (err instanceof Stop) res = reply(err.status, { error: err.code, ...err.more }, err.headers);
       else {
         console.error('failed', err instanceof Error ? err.name : 'unknown');
         res = reply(500, { error: 'server' });
@@ -64,7 +65,7 @@ export default {
     res.headers.set('Vary', 'Origin');
     if (allowed) {
       res.headers.set('Access-Control-Allow-Origin', origin);
-      res.headers.set('Access-Control-Expose-Headers', 'Retry-After');
+      res.headers.set('Access-Control-Expose-Headers', 'Retry-After, X-Pin');
     }
     return res;
   },
@@ -89,7 +90,7 @@ async function route(req: Request, env: Env, originOk: boolean): Promise<Respons
       headers: {
         ...SAFE_HEADERS,
         'Access-Control-Allow-Methods': methods.join(', '),
-        'Access-Control-Allow-Headers': 'Content-Type, X-Delete-Token',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Delete-Token, X-Pin-Proof',
         'Access-Control-Max-Age': '86400',
       },
     });
@@ -101,7 +102,7 @@ async function route(req: Request, env: Env, originOk: boolean): Promise<Respons
   if (report) return addReport(req, env, hash);
   if (req.method === 'PUT') return putLetter(req, env, hash);
   if (req.method === 'DELETE') return deleteLetter(req, env, hash);
-  return getLetter(env, hash);
+  return getLetter(req, env, hash);
 }
 
 // ---------------------------------------------------------------- letters
@@ -110,7 +111,7 @@ async function route(req: Request, env: Env, originOk: boolean): Promise<Respons
  * No rate limit for reading: a code can't be guessed, R2 has no traffic costs, and the free plan's own
  * 100,000 requests a day stay below R2's free reads. Counting would need another write per read.
  */
-async function getLetter(env: Env, hash: string): Promise<Response> {
+async function getLetter(req: Request, env: Env, hash: string): Promise<Response> {
   const obj = await env.BUCKET.get(`letters/${hash}`);
   if (!obj) throw new Stop(404, 'not-found');
   if (expired(obj)) {
@@ -118,13 +119,43 @@ async function getLetter(env: Env, hash: string): Promise<Response> {
     await env.BUCKET.delete(obj.key);
     throw new Stop(404, 'not-found');
   }
+  const pin = obj.customMetadata?.pin;
+  if (pin) {
+    try {
+      await checkPin(req, env, hash, pin, Date.parse(obj.customMetadata!.expiresAt));
+    } catch (err) {
+      await obj.body.cancel();
+      throw err;
+    }
+  }
   return new Response(obj.body, {
-    headers: { 'Content-Type': 'application/json', 'Content-Length': String(obj.size), ...SAFE_HEADERS },
+    headers: { 'Content-Type': 'application/json', 'Content-Length': String(obj.size), ...(pin ? { 'X-Pin': '1' } : {}), ...SAFE_HEADERS },
   });
+}
+
+const tries = (env: Env, hash: string) => env.LIMITS.get(env.LIMITS.idFromName(`pin:${hash}`));
+
+/**
+ * The file is only given to someone who knows the digits. Otherwise anybody with the link could
+ * download it and try all million of them at home.
+ */
+async function checkPin(req: Request, env: Env, hash: string, pin: string, expiresAt: number): Promise<void> {
+  const proof = await proofHash(req);
+  if (!proof) throw new Stop(401, 'pin');
+  let left: number;
+  try {
+    left = await tries(env, hash).tryPin(PIN_TRIES, expiresAt);
+  } catch {
+    throw new Stop(503, 'server', { 'Retry-After': '60' });
+  }
+  if (left < 0) throw new Stop(423, 'pin-locked');
+  if (!sameHash(pin, proof)) throw left ? new Stop(403, 'pin-wrong', {}, { left }) : new Stop(423, 'pin-locked');
+  await tries(env, hash).forgetTries().catch(() => {});
 }
 
 async function putLetter(req: Request, env: Env, hash: string): Promise<Response> {
   const token = await tokenHash(req);
+  const pin = await proofHash(req);
   const declared = declaredLength(req, MAX_LETTER_BYTES);
   // Before reading anything. A body of unknown length counts as the largest possible one.
   await limit(req, env, 'upload', declared ?? MAX_LETTER_BYTES);
@@ -141,11 +172,13 @@ async function putLetter(req: Request, env: Env, hash: string): Promise<Response
   await remember(env, key, expiresAt);
   const saved = await env.BUCKET.put(key, body, {
     httpMetadata: { contentType: 'application/json' },
-    customMetadata: { expiresAt, token },
+    customMetadata: { expiresAt, token, ...(pin ? { pin } : {}) },
     // Somebody else was faster: don't overwrite what hasn't been checked.
     onlyIf: old ? { etagMatches: old.etag } : new Headers({ 'If-None-Match': '*' }),
   });
   if (!saved) throw new Stop(409, 'busy', { 'Retry-After': '1' });
+  // The sender opens it again with every upload.
+  if (pin || old?.customMetadata?.pin) await tries(env, hash).forgetTries();
   // Blocked while this was uploading.
   if (await env.BUCKET.head(`blocked/${hash}`)) {
     await env.BUCKET.delete(key);
@@ -160,6 +193,7 @@ async function deleteLetter(req: Request, env: Env, hash: string): Promise<Respo
   if (!old) throw new Stop(404, 'not-found');
   if (!expired(old) && !sameHash(old.customMetadata?.token, token)) throw new Stop(403, 'token');
   await env.BUCKET.delete(old.key);
+  if (old.customMetadata?.pin) await tries(env, hash).forgetTries().catch(() => {});
   return reply(200, { ok: true });
 }
 
@@ -306,6 +340,14 @@ async function tokenHash(req: Request): Promise<string> {
   // 22 characters of base64url are 128 bits.
   if (!/^[A-Za-z0-9_-]{22,128}$/.test(token)) throw new Stop(400, 'token-format');
   return sha256(token);
+}
+
+/** Hash of the proof that somebody knows the 6 digits (see pinProof in src/crypto.ts). Null: none given. */
+async function proofHash(req: Request): Promise<string | null> {
+  const proof = req.headers.get('X-Pin-Proof');
+  if (proof === null) return null;
+  if (!/^[0-9a-f]{64}$/.test(proof)) throw new Stop(400, 'pin-format');
+  return sha256(proof);
 }
 
 async function sha256(s: string): Promise<string> {

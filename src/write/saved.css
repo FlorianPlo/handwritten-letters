@@ -19,3 +19,9 @@ dialog.saved .changed { display: grid; gap: 10px; justify-items: start; }
 dialog.saved .manage { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
 dialog.saved .manage .row { margin-left: -14px; gap: 0 4px; }
 dialog.saved :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+dialog.saved .pin-choice { cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 10px; line-height: 1.45; }
+dialog.saved .pin-choice input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--ink); }
+/* As large as something you read out on the phone. */
+dialog.saved .pin { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+dialog.saved .pin strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; display: block; white-space: nowrap; }
+dialog.saved .pin .muted { grid-column: 1 / -1; }

@@ -66,6 +66,8 @@ The write page also has **Download backup** / **Import backup** for everything i
 
 `worker/` is a small Cloudflare Worker that stores encrypted letters. It never gets the code, so it can't read
 them. It has a size limit, daily limits, an expiry date, deleting by the sender, and reports from recipients.
+The sender can add a 6-digit code: then the letter only opens with the link and the code together, and locks after
+10 wrong tries.
 How to set it up and what it costs: [worker/README.md](worker/README.md). The site uses it when it's built with
 `VITE_LINK_API` set to its address; without that, the button isn't there and nothing is uploaded.
 

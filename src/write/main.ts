@@ -1,6 +1,6 @@
 import '../base.css';
 import './write.css';
-import { slugify } from '../codes';
+import { slugify, showPin } from '../codes';
 import {
   BACK_REPLAY, CANVAS_W, DEFAULT_INK, ERASER_SIZES, EXTEND_H, FONTS, GUIDES, INKS, MAX_H, PAGE_GUTTER,
   SHEET_MAX_W, TEXT_LINE, TEXT_SIZES,
@@ -159,6 +159,7 @@ async function showList(): Promise<void> {
       const edited = !!r.draft?.dirty;
       status = live ? [S.list.linkUntil(showDate(share.expiresAt))] : [edited ? S.list.changed : S.list.saved];
       if (live && (edited || share.version !== r.saved.updatedAt)) status.push(S.list.changedSinceSent);
+      if (live && share.pin) status.push(S.list.linkPin(showPin(share.pin)));
       if (share && !live) status.push(S.list.linkOver);
     } else if (r.saved) status = [r.draft?.dirty ? S.list.changed : S.list.saved];
     else if (started) status = [S.list.draft(n)];

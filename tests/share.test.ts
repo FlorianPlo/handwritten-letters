@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fileNameFor, unseal } from '../src/crypto';
+import { newPin, PIN_RE } from '../src/codes';
+import { fileNameFor, pinProof, unseal } from '../src/crypto';
 import { allShares, deleteLink, deleteOnline, importShares, isLive, LinkError, linksNeedHttps, linksOn, MAX_LINK_BYTES, publish, sendReport, shareFor, unpublish } from '../src/share';
 import { linkApi } from '../src/store';
 import type { Letter } from '../src/types';
@@ -89,6 +90,36 @@ describe('private links', () => {
     answer = ok;
     await publish(letter());
     expect(sent[1].headers['X-Delete-Token']).toBe(sent[0].headers['X-Delete-Token']);
+  });
+
+  it('with 6 digits need both, and the digits are never sent', async () => {
+    const share = await publish(letter(), '048213');
+    const [put] = sent;
+    expect(share.pin).toBe('048213');
+    expect(put.headers['X-Pin-Proof']).toBe(await pinProof(CODE, '048213'));
+    expect(put.headers['X-Pin-Proof']).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(put.headers)).not.toContain('048213');
+    await expect(unseal(JSON.parse(put.body), CODE)).rejects.toThrow();
+    expect(await unseal(JSON.parse(put.body), `${CODE}:048213`)).toEqual(letter());
+    // An update keeps them, null takes them away.
+    expect((await publish(letter())).pin).toBe('048213');
+    expect(await publish(letter(), null)).not.toHaveProperty('pin');
+    expect(sent[2].headers).not.toHaveProperty('X-Pin-Proof');
+    expect(await unseal(JSON.parse(sent[2].body), CODE)).toEqual(letter());
+  });
+
+  it('count as changed when nobody knows which digits are online', async () => {
+    await publish(letter(), '111111');
+    answer = () => Promise.reject(new TypeError('network'));
+    await problem(publish(letter(), '222222'));
+    expect(shareFor(CODE)).toMatchObject({ pin: '111111' });
+    expect(shareFor(CODE)?.version).not.toBe('2026-01-01');
+  });
+
+  it('digits are random and always six', () => {
+    const many = Array.from({ length: 500 }, newPin);
+    expect(many.every((p) => PIN_RE.test(p))).toBe(true);
+    expect(new Set(many).size).toBeGreaterThan(450);
   });
 
   it('say what went wrong', async () => {

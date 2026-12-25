@@ -1,6 +1,6 @@
 /** Private links through the link service (worker/). The code in the link never gets there, only the encrypted file. */
-import { CODE_RE } from './codes';
-import { cryptoAvailable, fileNameFor } from './crypto';
+import { CODE_RE, PIN_RE } from './codes';
+import { cryptoAvailable, fileNameFor, pinProof } from './crypto';
 import { letterFile, linkApi, rootUrl } from './store';
 import type { Letter } from './types';
 
@@ -14,6 +14,8 @@ export interface Share {
   expiresAt: string;
   /** `updatedAt` of the letter version that is online. */
   version: string;
+  /** The 6 digits the recipient needs besides the link, if there are any. */
+  pin?: string;
 }
 
 /** Same as MAX_LETTER_BYTES in worker/src/config.ts. */
@@ -64,7 +66,7 @@ function isShare(v: unknown): v is Share {
   const s = v as Share | null;
   return (
     !!s && typeof s === 'object' && typeof s.id === 'string' && CODE_RE.test(s.id) && typeof s.token === 'string' && TOKEN_RE.test(s.token) &&
-    typeof s.expiresAt === 'string' && typeof s.version === 'string'
+    typeof s.expiresAt === 'string' && typeof s.version === 'string' && (s.pin === undefined || (typeof s.pin === 'string' && PIN_RE.test(s.pin)))
   );
 }
 /** An upload that was started but never confirmed is stored without a version. */
@@ -90,7 +92,7 @@ export function importShares(list: unknown): void {
   if (!Array.isArray(list)) return;
   for (const s of list.filter(isShare).filter(online)) {
     const have = shareFor(s.id);
-    if (!have || have.expiresAt < s.expiresAt) remember({ id: s.id, token: s.token, expiresAt: s.expiresAt, version: s.version });
+    if (!have || have.expiresAt < s.expiresAt) remember({ id: s.id, token: s.token, expiresAt: s.expiresAt, version: s.version, ...(s.pin ? { pin: s.pin } : {}) });
   }
 }
 
@@ -120,9 +122,16 @@ function newToken(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** Encrypts the letter here and uploads it (or replaces the online version; the link stays the same). */
-export async function publish(letter: Letter): Promise<Share> {
-  const file = await letterFile(letter);
+/** Nobody knows whether the last upload arrived, so it counts as changed. */
+const UNSURE = '?';
+
+/**
+ * Encrypts the letter here and uploads it (or replaces the online version; the link stays the same).
+ * `newDigits`: the 6 digits to protect it with, null for none. Left out: as it was.
+ */
+export async function publish(letter: Letter, newDigits?: string | null): Promise<Share> {
+  const pin = (newDigits === undefined ? read().find((s) => s.id === letter.id)?.pin : newDigits) ?? undefined;
+  const file = await letterFile(letter, pin);
   if (file.content.length > MAX_LINK_BYTES) throw new LinkError('size'); // base64 and JSON: one byte per character
   const first = !read().some(confirmed);
   let known = read().find((s) => s.id === letter.id);
@@ -132,10 +141,16 @@ export async function publish(letter: Letter): Promise<Share> {
     remember(known);
   }
   const hash = file.name.replace(/\.json$/, '');
-  const res = await call('PUT', hash, { 'Content-Type': 'application/json', 'X-Delete-Token': known.token }, file.content);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Delete-Token': known.token };
+  if (pin) headers['X-Pin-Proof'] = await pinProof(letter.id, pin);
+  const res = await call('PUT', hash, headers, file.content).catch((err) => {
+    // The answer may have got lost after the digits changed. Updating again makes them right.
+    if (confirmed(known) && known.pin !== pin && err instanceof LinkError && (err.kind === 'service' || err.kind === 'offline')) remember({ ...known, version: UNSURE });
+    throw err;
+  });
   const answer = (await res.json().catch(() => null)) as { expiresAt?: unknown } | null;
   if (typeof answer?.expiresAt !== 'string') throw new LinkError('service');
-  const share: Share = { id: letter.id, token: known.token, expiresAt: answer.expiresAt, version: letter.updatedAt };
+  const share: Share = { id: letter.id, token: known.token, expiresAt: answer.expiresAt, version: letter.updatedAt, ...(pin ? { pin } : {}) };
   remember(share);
   // Without this, browsers may throw the token away when space gets short.
   if (first) void navigator.storage?.persist?.().catch(() => {});

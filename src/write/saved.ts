@@ -1,4 +1,5 @@
 import './saved.css';
+import { newPin, showPin } from '../codes';
 import { cryptoAvailable } from '../crypto';
 import { deleteLink, isLive, LinkError, linksNeedHttps, linksOn, publish, shareFor, unpublish } from '../share';
 import { copyText, download, letterFile, letterUrl, rootUrl, type LetterStore } from '../store';
@@ -78,6 +79,8 @@ function showLink(store: LetterStore, name: string, id: string): void {
   const url = letterUrl(id);
   const dlg = openDialog();
   let busy = false;
+  /** The choice survives a failed try. */
+  let wantsPin = true;
 
   /** Fills the dialog; `status` is the outcome of the last step, and read out. */
   const show = (html: string, status = '', bad = false) => {
@@ -93,6 +96,7 @@ function showLink(store: LetterStore, name: string, id: string): void {
     show(
       `<h2 id="dlg-title">${esc(S.saved.title(name))}</h2>
       <p>${L.create.lead}</p>
+      <label class="pin-choice"><input type="checkbox" name="pin" ${wantsPin ? 'checked' : ''} /> <span>${L.create.pin}<br /><span class="muted">${L.create.pinHint}</span></span></label>
       <p class="muted">${L.create.how} ${L.create.who} <a href="${rootUrl('privacy/')}" target="_blank" rel="noopener">${L.create.privacy}</a></p>
       <div class="row">
         <button class="primary" data-act="publish" autofocus>${bad ? L.create.retry : L.create.button}</button>
@@ -122,8 +126,13 @@ function showLink(store: LetterStore, name: string, id: string): void {
         <span class="spacer"></span>
         <button data-act="done">${S.saved.done}</button>
       </div>
+      ${share.pin ? `<div class="pin"><p>${L.ready.pin} <strong>${showPin(share.pin)}</strong></p><button data-act="copy-pin" data-pin="${share.pin}">${L.ready.copyPin}</button><p class="muted">${L.ready.pinHint}</p></div>` : ''}
       <p>${L.ready.until(L.date(share.expiresAt))}</p>
       <div class="manage">
+        <div class="row">
+          <button class="ghost" data-act="new-pin">${share.pin ? L.ready.newPin : L.ready.addPin}</button>
+          ${share.pin ? `<button class="ghost" data-act="drop-pin">${L.ready.dropPin}</button>` : ''}
+        </div>
         <p class="muted">${L.ready.copyDeleteHint}</p>
         <div class="row">
           <button class="ghost" data-act="copy-delete" data-link="${esc(forDeleting)}">${L.ready.copyDelete}</button>
@@ -158,16 +167,20 @@ function showLink(store: LetterStore, name: string, id: string): void {
     if (!btn) return;
     const act = btn.dataset.act;
     if (act === 'copy-delete' && (await copyText(btn.dataset.link!, dlg))) btn.textContent = S.list.copied;
+    if (act === 'copy-pin' && (await copyText(btn.dataset.pin!, dlg))) btn.textContent = S.list.copied;
     if (act === 'ask-remove') askRemove();
     if (act === 'keep') void online();
-    if ((act === 'publish' || act === 'remove') && !busy) {
+    if ((act === 'publish' || act === 'remove' || act === 'new-pin' || act === 'drop-pin') && !busy) {
       busy = true;
       const update = isLive(shareFor(id));
-      wait(act === 'publish' ? L.create.working : L.ready.removing);
+      wantsPin = dlg.querySelector<HTMLInputElement>('[name=pin]')?.checked ?? wantsPin;
+      wait(act === 'remove' ? L.ready.removing : L.create.working);
       try {
-        if (act === 'publish') await publish(await store.get(id));
-        else await unpublish(id);
-        await online(act === 'remove' ? L.ready.removed : update ? L.ready.updated : '');
+        if (act === 'remove') await unpublish(id);
+        // An update keeps the digits it has.
+        else await publish(await store.get(id), act === 'new-pin' ? newPin() : act === 'drop-pin' ? null : update ? undefined : wantsPin ? newPin() : null);
+        const done = { remove: L.ready.removed, 'new-pin': L.ready.pinAdded, 'drop-pin': L.ready.pinDropped, publish: update ? L.ready.updated : '' };
+        await online(done[act]);
       } catch (err) {
         await online(problemText(err), true);
       }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createTestHarness } from 'wrangler';
 import { fileNameFor, seal, unseal } from '../../src/crypto';
 import * as share from '../../src/share';
-import { isFromService, LetterUnreachable, loadLetter } from '../../src/store';
+import { isFromService, LetterUnreachable, loadLetter, PinNeeded } from '../../src/store';
 import type { Letter } from '../../src/types';
 import { person } from '../src/person';
 
@@ -100,6 +100,28 @@ describe('the site and the service together', () => {
     expect(sent.some((s) => s.includes(hash))).toBe(true);
   });
 
+  it('a letter with 6 digits opens only with them, and shuts after 10 wrong tries', async () => {
+    const need = (pin?: string) => loadLetter(CODE, pin).then(() => null, (e: unknown) => (e instanceof PinNeeded ? [e.why, e.left] : Promise.reject(e)));
+    await share.publish(letter(), '048213');
+    for (let i = 0; i < 12; i++) expect(await need()).toEqual(['ask', 0]); // only opening the link costs nothing
+    expect(await need('048214')).toEqual(['wrong', 9]);
+    expect(await need('000000')).toEqual(['wrong', 8]);
+    expect((await loadLetter(CODE, '048213'))?.name).toBe('Test');
+    // The right one starts the count again. Many at once don't get more tries.
+    const all = await Promise.all(Array.from({ length: 14 }, (_, i) => need(String(100000 + i))));
+    expect(all.filter((r) => r?.[0] === 'wrong')).toHaveLength(9);
+    expect(all.filter((r) => r?.[0] === 'locked')).toHaveLength(5);
+    expect(await need('048213')).toEqual(['locked', 0]);
+    // The sender makes a new code, the old one is worth nothing.
+    await share.publish(letter(), '777777');
+    expect(await need('048213')).toEqual(['wrong', 9]);
+    expect((await loadLetter(CODE, '777777'))?.name).toBe('Test');
+    await share.publish(letter(), null);
+    expect((await loadLetter(CODE))?.name).toBe('Test');
+    expect((await loadLetter(CODE, '123456'))?.name).toBe('Test');
+    for (const s of sent) for (const pin of ['048213', '777777']) expect(JSON.parse(s)[1].headers?.['X-Pin-Proof'] ?? '').not.toBe(pin);
+  }, 60_000);
+
   it('knows "can’t be reached" from "doesn’t exist"', async () => {
     expect(await loadLetter('nobody-abcdefgh')).toBeNull();
     vi.stubGlobal('fetch', async (url: string) => {
@@ -138,6 +160,21 @@ describe('letters', () => {
     expect((await send('DELETE', `/letters/${hash}`, { token: TOKEN })).status).toBe(200);
     expect((await send('GET', `/letters/${hash}`)).status).toBe(404);
     expect((await send('DELETE', `/letters/${hash}`, { token: TOKEN })).status).toBe(404);
+  });
+
+  it('with digits are not handed out without the proof', async () => {
+    const proof = 'c'.repeat(64);
+    const put = (headers = {}) => send('PUT', `/letters/${hash}`, { body: sealed, token: TOKEN, headers });
+    expect((await put({ 'X-Pin-Proof': '123456' })).status).toBe(400);
+    expect((await put({ 'X-Pin-Proof': proof })).status).toBe(200);
+    const res = await send('GET', `/letters/${hash}`);
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe('{"error":"pin"}');
+    const meta = (await (await bucket()).head(`letters/${hash}`))!.customMetadata!;
+    expect(meta.pin).toMatch(/^[0-9a-f]{64}$/);
+    expect(meta.pin).not.toBe(proof);
+    expect((await send('GET', `/letters/${hash}`, { headers: { 'X-Pin-Proof': meta.pin } })).status).toBe(403);
+    expect(await (await send('GET', `/letters/${hash}`, { headers: { 'X-Pin-Proof': proof } })).text()).toBe(sealed);
   });
 
   it('two people can’t both create the same one', async () => {

@@ -9,6 +9,17 @@ export function newCode(slug: string): string {
   return `${slug}-${Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('')}`;
 }
 
+export const PIN_RE = /^\d{6}$/;
+
+/** Six random digits the recipient has to type. Always made here: people would choose birthdays. */
+export function newPin(): string {
+  const n = new Uint32Array(1);
+  do crypto.getRandomValues(n);
+  while (n[0] >= 4_294_000_000); // every number equally likely
+  return String(n[0] % 1_000_000).padStart(6, '0');
+}
+export const showPin = (pin: string) => `${pin.slice(0, 3)} ${pin.slice(3)}`;
+
 export function slugify(name: string): string {
   return (
     name

@@ -2,7 +2,7 @@
 
 /**
  * Who runs this copy of the site. Austrian and EU law want this on the privacy page.
- * An empty value shows a yellow blank there. Running your own copy? Then this has to be you.
+ * All empty: the page has no imprint and names GitHub as the contact. Some empty: a yellow blank shows what is missing. Running your own copy? Then this has to be you.
  */
 export const OWNER = {
   name: '',
@@ -57,6 +57,8 @@ export const H = {
       links
         ? 'Your letters are encrypted in your browser before they go anywhere, and I can’t read them. There are no cookies, no tracking and no statistics about visitors.'
         : 'Your letters stay in your browser, and I can’t read them. There are no cookies, no tracking and no statistics about visitors.',
+    /** After "write to", as long as there is no e-mail address. */
+    contact: 'me on GitHub',
     changed: (date: string) => `Last changed: ${date}`,
 
     /** Plain HTML. `links` as above: what this copy doesn’t do isn’t described either. */
@@ -74,8 +76,8 @@ export const H = {
               title: 'When you create a link',
               html: `
                 <p>Your browser encrypts the letter and uploads the encrypted file to a storage run by Cloudflare. The key is in the link, after the #. Browsers don’t send that part to a server, so neither Cloudflare nor I can open the letter.</p>
-                <p><strong>Whoever has the link can read the letter.</strong> Send it only to the person it’s for. The link also starts with the name you gave the letter.</p>
-                <p>Stored next to the encrypted file are its size, when it was uploaded, when it will be deleted, and a fingerprint of the key your browser needs to delete it. There’s no name and no address of yours.</p>
+                <p><strong>Whoever has the link can read the letter</strong>, unless you protect it with a 6-digit code: then they need both, and after 10 wrong codes the letter stays shut until you upload it again. The code itself isn’t sent to a server either. The link also starts with the name you gave the letter.</p>
+                <p>Stored next to the encrypted file are its size, when it was uploaded, when it will be deleted, and a fingerprint of the key your browser needs to delete it. With a 6-digit code also a fingerprint to check it, and the number of wrong tries. There’s no name and no address of yours.</p>
                 <p>The file is deleted one year after you last uploaded it. You can delete it earlier: on the write page, in the browser you created the link with, or anywhere with the delete link you can copy there.</p>`,
             },
           ]
@@ -100,7 +102,7 @@ export const H = {
         title: 'Your rights',
         html: `
           <p>You can ask what is stored about you, have it corrected, handed over or deleted, and object to its use or have it restricted. Write to ${email}.</p>
-          ${links ? '<p>There are no accounts and the letters are encrypted, so nobody can search them for a person, not even I. To find a letter I need its link or its file name. With the link I could also read it, so only send that if you’re fine with it.</p>' : ''}
+          ${links ? '<p>There are no accounts and the letters are encrypted, so nobody can search them for a person, not even I. To find a letter I need its link or its file name. With the link (and the code, if it has one) I could also read it, so only send that if you’re fine with it.</p>' : ''}
           <p>You can also complain to the <a href="https://www.dsb.gv.at/">Austrian data protection authority</a> (Österreichische Datenschutzbehörde).</p>
           <p>${links ? 'The legal basis for storing a letter is that you asked for it (Art. 6(1)(b) GDPR). For the technical logs, the counting and the reports it' : 'The legal basis for the technical logs'} is the legitimate interest in keeping the site safe and working (Art. 6(1)(f) GDPR).</p>`,
       },
