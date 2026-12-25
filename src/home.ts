@@ -9,7 +9,7 @@ import { normalizeSurface } from './migrate';
 import { Player } from './player';
 import { preloadImages, SurfaceCanvas } from './render';
 import { linksOn } from './share';
-import { CODE_URL, H } from './strings.home';
+import { CODE_URL, H, OWNER } from './strings.home';
 import type { Letter } from './types';
 
 const links = linksOn();
@@ -36,7 +36,7 @@ document.getElementById('app')!.innerHTML = `
     </section>
     <footer class="foot">
       <a href="./privacy/">${H.footer.privacy}</a>
-      <a href="./privacy/#imprint">${H.footer.imprint}</a>
+      ${Object.values(OWNER).some(Boolean) ? `<a href="./privacy/#imprint">${H.footer.imprint}</a>` : ''}
       <a href="${CODE_URL}/blob/main/CREDITS.md">${H.footer.cards}</a>
       <a href="${CODE_URL}">${H.footer.code}</a>
     </footer>
