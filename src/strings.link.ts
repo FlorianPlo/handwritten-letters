@@ -81,7 +81,6 @@ export const L = {
     unreachable: 'Can’t reach the letter right now.',
     unreachableHint: 'Check your connection and try again.',
     retry: 'Try again',
-    report: 'Report this letter',
   },
 
   report: {

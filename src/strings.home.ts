@@ -34,14 +34,14 @@ export const H = {
       text:
         'Write with a pen on a tablet, with a finger, a mouse or the keyboard. Pick a card for the front and add photos if you like. ' +
         (links
-          ? 'Then create a link and send it. Whoever opens it sees your letter written again in the same order, in about half a minute.'
-          : 'This copy of the site doesn’t put letters online for you: you download the finished letter and add it to a site of your own. The code page explains how.'),
+          ? 'Then create a link and send it, or download the letter as one file. Whoever opens it sees your letter written again in the same order, in about half a minute.'
+          : 'Then download the letter as one file and send it yourself. Whoever opens it in a browser sees your letter written again in the same order, in about half a minute.'),
     },
     {
       title: 'Who can read it',
       text: links
         ? 'Everyone who has the link, and nobody else. The letter is encrypted in your browser before it’s uploaded, and the key is only in the link, so the server can’t read it. An online letter is deleted after a year, or earlier if you delete it.'
-        : 'Only you, until you pass it on. Your letters stay in this browser and nothing is uploaded. A letter you download to put online is encrypted, and only its own link opens it.',
+        : 'Only you, until you pass it on. Your letters stay in this browser and nothing is uploaded. When you download a letter to send it, you can lock it with a password.',
     },
     {
       title: 'What it costs',

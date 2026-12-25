@@ -25,3 +25,12 @@ dialog.saved .pin-choice input { width: 20px; height: 20px; margin: 1px 0 0; acc
 dialog.saved .pin { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
 dialog.saved .pin strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; display: block; white-space: nowrap; }
 dialog.saved .pin .muted { grid-column: 1 / -1; }
+dialog.saved .pin[hidden] { display: none; }
+dialog.saved .pin strong.long { font-family: ui-monospace, Menlo, monospace; font-size: 1.1rem; letter-spacing: 0; user-select: all; -webkit-user-select: all; }
+dialog.saved .file-pane { display: grid; gap: 12px; }
+dialog.saved .ways { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+dialog.saved .ways button { border: 0; border-radius: 0; min-height: 44px; }
+dialog.saved .ways [aria-pressed='true'] { background: var(--ink); color: #fff; }
+dialog.saved .ways button:focus-visible { outline-offset: -4px; outline-color: currentColor; }
+dialog.saved summary { cursor: pointer; padding: 6px 0; color: var(--ink-soft); }
+dialog.saved details.manage .row { margin-left: 0; gap: 8px; }

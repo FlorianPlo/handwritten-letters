@@ -1,6 +1,7 @@
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { letterFile } from './plugin/letter-file';
 import { letters } from './plugin/letters';
 
 // `npm run try` (worker/scripts/try.mjs) only: the finished site over https, with the link service behind /link-api.
@@ -23,7 +24,7 @@ const tryOut = {
 // (GitHub Pages project sites, Netlify, Vercel, a plain web server …).
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: [letters(), ...(mode === 'try' ? tryOut.plugins : [])],
+  plugins: [letters(), letterFile(), ...(mode === 'try' ? tryOut.plugins : [])],
   server: { host: true },
   preview: mode === 'try' ? tryOut.preview : {},
   build: {

@@ -14,6 +14,8 @@ itself, stroke by stroke, in your real order and rhythm.
   so you can change timing and design later without rewriting anything.
 - **Private**: each letter is a file encrypted with its own random code. The code is in the link, never
   sent to the server (it's after the `#`), and without it the file can't be found or read.
+- **Or as one file**: a letter can be downloaded as a single HTML file that works offline, with a password if you
+  want. Nothing is uploaded. iPhone previews don't run such files, so there it shows the finished letter as a picture.
 - **Static, with an optional link service**: the site itself is plain files. Without the service you publish
   letters by hand (below). With it, the write page gets a **Create link** button that uploads the
   encrypted letter, see [Sending by link](#sending-by-link).
@@ -57,7 +59,7 @@ Safari warns about the certificate, because your computer made it itself. Nothin
 | Running as | Letters are saved … |
 |---|---|
 | `npm run dev` | as JSON files in `letters/` on that computer (drafts in `letters/drafts/`). Gitignored. |
-| any hosted copy (e.g. the GitHub Pages demo) | only in that browser. **Letter file** downloads the encrypted file for publishing. |
+| any hosted copy (e.g. the GitHub Pages demo) | only in that browser. **Download** saves the letter as one HTML file you can send. |
 | a hosted copy with the link service | in that browser. **Create link** also uploads an encrypted copy, for one year or until you delete it. |
 
 The write page also has **Download backup** / **Import backup** for everything in the browser.
@@ -90,7 +92,8 @@ Upload the whole `dist/` folder to your host, for example:
 - **Cloudflare Pages**: `npx wrangler pages deploy dist`
 - **Your own web space**: copy `dist/` via FTP/SFTP/rsync; it works in any sub-folder
 
-**If you wrote in the browser on a hosted copy:** download each **Letter file** and put it into
+**If you wrote in the browser on a hosted copy:** open **Download → Do you run your own copy of this site?**,
+download each **Encrypted letter** and put it into
 `public/letters/` (create the folder), then rebuild and redeploy. These files are encrypted, so they
 can live in a public repository as long as the links stay private.
 
@@ -121,6 +124,7 @@ index.html, src/home.ts          start page
 write/, src/write/               write page
 letter/, src/letter/             letter page (card, flip, replay)
 privacy/, src/privacy.ts         privacy page and imprint
+src/write/letter-file.ts         a letter as one HTML file (its program: src/letter/file.ts, plugin/letter-file.ts)
 src/format.ts                    portrait and landscape
 src/share.ts                     talking to the link service
 worker/                          the link service (Cloudflare Worker)

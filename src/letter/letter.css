@@ -117,3 +117,4 @@ body {
 .report-dialog textarea { width: 100%; font: inherit; font-size: 16px; color: inherit; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; resize: vertical; }
 .report-dialog .status { margin: 0; color: #9b2c1f; }
 .report-dialog .status:empty { display: none; }
+.ask .password-input { width: min(17ch, 100%); box-sizing: content-box; min-height: 44px; text-align: center; font-size: 1.15rem; }

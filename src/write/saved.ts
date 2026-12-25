@@ -6,6 +6,7 @@ import { copyText, download, letterFile, letterUrl, rootUrl, type LetterStore } 
 import { S } from '../strings';
 import { L } from '../strings.link';
 import { esc, h } from './dom';
+import { fileChoice, filePane, setFileChoice } from './file-pane';
 
 /** Shown after saving: the link, and ways to pass it on. */
 export function showSaved(store: LetterStore, name: string, id: string): void {
@@ -40,21 +41,25 @@ async function commonAct(dlg: HTMLDialogElement, btn: HTMLButtonElement, url: st
 function showLocal(store: LetterStore, name: string, id: string): void {
   const url = letterUrl(id);
   const browser = store.mode === 'browser';
-  const note = linksNeedHttps() ? L.needHttps : browser ? S.saved.browserNote : S.saved.serverNote;
+  const note = browser ? S.saved.browserNote : S.saved.serverNote;
   const dlg = openDialog();
   dlg.innerHTML = `
     <h2 id="dlg-title">${esc(S.saved.title(name))}</h2>
-    ${linkField(url)}
-    <div class="row">
-      <button data-act="copy">${S.saved.copy}</button>
-      ${shareButton()}
-      <a class="button" href="${esc(url)}" target="_blank" rel="noopener">${S.saved.open}</a>
-      <span class="spacer"></span>
-      <button class="primary" data-act="done" autofocus>${S.saved.done}</button>
-    </div>
-    <p class="muted">${note}</p>
-    ${browser && cryptoAvailable() ? `<button data-act="file">${S.saved.download}</button>` : ''}
-    ${browser && !cryptoAvailable() && !linksNeedHttps() ? `<p class="muted">${S.saved.noCrypto}</p>` : ''}`;
+    <div class="slot"></div>
+    ${linksNeedHttps() ? `<p class="muted">${L.needHttps}</p>` : ''}
+    <details class="manage">
+      <summary>${S.saved.ownSite}</summary>
+      <p class="muted">${note}</p>
+      ${linkField(url)}
+      <div class="row">
+        <button data-act="copy">${S.saved.copy}</button>
+        <a class="button" href="${esc(url)}" target="_blank" rel="noopener">${S.saved.open}</a>
+        ${browser && cryptoAvailable() ? `<button data-act="file">${S.saved.download}</button>` : ''}
+      </div>
+      ${browser && !cryptoAvailable() ? `<p class="muted">${S.saved.noCrypto}</p>` : ''}
+    </details>
+    <div class="row"><span class="spacer"></span><button data-act="done">${S.saved.done}</button></div>`;
+  dlg.querySelector('.slot')!.replaceWith(filePane(store, id, dlg));
   dlg.querySelector('input')!.addEventListener('focus', (e) => (e.target as HTMLInputElement).select());
   dlg.addEventListener('click', async (e) => {
     const btn = (e.target as HTMLElement).closest('button');
@@ -92,9 +97,30 @@ function showLink(store: LetterStore, name: string, id: string): void {
     dlg.querySelector<HTMLElement>('[autofocus]')?.focus();
   };
 
-  const offer = (status = '', bad = false) =>
+  /** Link or file. Choosing the file is remembered, so nobody uploads that letter by accident. */
+  const ways = (file: boolean) => `
+    <div class="ways" role="group" aria-label="${S.letterFile.ways}">
+      <button data-act="way-link" aria-pressed="${!file}">${S.letterFile.wayLink}</button>
+      <button data-act="way-file" aria-pressed="${file}">${S.letterFile.wayFile}</button>
+    </div>`;
+
+  /** `live`: there is an online copy as well, so this only makes a file and changes nothing else. */
+  const asFile = (live = false, status = '') => {
     show(
       `<h2 id="dlg-title">${esc(S.saved.title(name))}</h2>
+      ${live ? '' : ways(true)}
+      <div class="slot"></div>
+      <div class="row">${live ? `<button data-act="keep">${S.letterFile.back}</button>` : ''}<span class="spacer"></span><button data-act="done">${S.saved.done}</button></div>`,
+      status,
+    );
+    dlg.querySelector('.slot')!.replaceWith(filePane(store, id, dlg));
+  };
+
+  const offer = (status = '', bad = false) => {
+    if (fileChoice(id).only) return asFile(false, status);
+    show(
+      `<h2 id="dlg-title">${esc(S.saved.title(name))}</h2>
+      ${ways(false)}
       <p>${L.create.lead}</p>
       <label class="pin-choice"><input type="checkbox" name="pin" ${wantsPin ? 'checked' : ''} /> <span>${L.create.pin}<br /><span class="muted">${L.create.pinHint}</span></span></label>
       <p class="muted">${L.create.how} ${L.create.who} <a href="${rootUrl('privacy/')}" target="_blank" rel="noopener">${L.create.privacy}</a></p>
@@ -106,6 +132,7 @@ function showLink(store: LetterStore, name: string, id: string): void {
       status,
       bad,
     );
+  };
 
   const online = async (status = '', bad = false) => {
     const share = shareFor(id);
@@ -132,6 +159,7 @@ function showLink(store: LetterStore, name: string, id: string): void {
         <div class="row">
           <button class="ghost" data-act="new-pin">${share.pin ? L.ready.newPin : L.ready.addPin}</button>
           ${share.pin ? `<button class="ghost" data-act="drop-pin">${L.ready.dropPin}</button>` : ''}
+          <button class="ghost" data-act="as-file">${S.letterFile.also}</button>
         </div>
         <p class="muted">${L.ready.copyDeleteHint}</p>
         <div class="row">
@@ -168,6 +196,13 @@ function showLink(store: LetterStore, name: string, id: string): void {
     const act = btn.dataset.act;
     if (act === 'copy-delete' && (await copyText(btn.dataset.link!, dlg))) btn.textContent = S.list.copied;
     if (act === 'copy-pin' && (await copyText(btn.dataset.pin!, dlg))) btn.textContent = S.list.copied;
+    if (act === 'way-link' || act === 'way-file') {
+      if (busy) return;
+      setFileChoice(id, { only: act === 'way-file' });
+      offer();
+      dlg.querySelector<HTMLElement>(`[data-act=${act}]`)?.focus();
+    }
+    if (act === 'as-file') asFile(true);
     if (act === 'ask-remove') askRemove();
     if (act === 'keep') void online();
     if ((act === 'publish' || act === 'remove' || act === 'new-pin' || act === 'drop-pin') && !busy) {

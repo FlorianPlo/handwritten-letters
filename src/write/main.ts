@@ -13,6 +13,7 @@ import { imageFor, itemBox, preloadImages, setLiveImage, SurfaceCanvas, textBox 
 import { esc, h } from './dom';
 import { imageCanvas, itemHit, rubImage, rubStroke, rubText } from './erase';
 import { handleDeleteLink } from './delete-link';
+import { fileChoice, setFileChoice } from './file-pane';
 import { ICONS } from './icons';
 import { setupMenus } from './menu';
 import { showSaved } from './saved';
@@ -154,6 +155,7 @@ async function showList(): Promise<void> {
     const started = !!r.draft && !isEmptyDraft(r.draft);
     const share = links && r.saved ? shareFor(r.saved.id) : null;
     const live = isLive(share);
+    const fileOnly = !!r.saved && !live && (!links || !!fileChoice(r.saved.id).only);
     let status: string[] = [S.list.empty];
     if (r.saved && links) {
       const edited = !!r.draft?.dirty;
@@ -161,10 +163,11 @@ async function showList(): Promise<void> {
       if (live && (edited || share.version !== r.saved.updatedAt)) status.push(S.list.changedSinceSent);
       if (live && share.pin) status.push(S.list.linkPin(showPin(share.pin)));
       if (share && !live) status.push(S.list.linkOver);
+      if (links && fileOnly) status.push(S.list.fileOnly);
     } else if (r.saved) status = [r.draft?.dirty ? S.list.changed : S.list.saved];
     else if (started) status = [S.list.draft(n)];
     // Without a link service the plain link is all there is (the letter file goes online by hand).
-    const canCopy = !!r.saved && (live || !links);
+    const canCopy = !!r.saved && (live || (!links && store.mode === 'server'));
     const canRemove = r.saved || started || (r.draft && !SITE.recipients.some((name) => slugify(name) === r.slug));
     const li = h(`
       <li class="${r.saved ? 'is-saved' : started ? 'is-draft' : ''}">
@@ -172,9 +175,8 @@ async function showList(): Promise<void> {
         <span class="status">${status.map((t) => `<span>${t}</span>`).join(' ')}</span>
         <span class="actions${r.saved ? '' : ' solo'}">
           ${canCopy ? `<button data-act="copy">${S.list.copy}</button>` : ''}
-          ${r.saved && links && !live ? `<button data-act="link">${S.list.createLink}</button>` : ''}
+          ${r.saved && !live ? `<button data-act="link">${fileOnly ? S.list.download : S.list.createLink}</button>` : ''}
           ${r.saved ? `<a class="button" href="${letterUrl(r.saved.id)}" target="_blank" rel="noopener">${S.list.open}</a>` : ''}
-          ${r.saved && !links && store.mode === 'browser' && cryptoAvailable() ? `<button data-act="file">${S.list.download}</button>` : ''}
           ${canRemove ? `<button class="ghost" data-act="remove">${S.list.remove}</button>` : ''}
         </span>
       </li>`);
@@ -190,10 +192,6 @@ async function showList(): Promise<void> {
         showSaved(store, r.name, r.saved.id);
         // The dialog belongs to saved.ts; the list shows the new link once it's closed.
         document.querySelector('body > dialog.saved')?.addEventListener('close', () => el.isConnected && void showList());
-      }
-      if (act === 'file' && r.saved) {
-        const f = await letterFile(await store.get(r.saved.id));
-        download(f.name, f.content);
       }
       if (act === 'remove') {
         const nothingInIt = !r.saved && !started;
@@ -213,7 +211,10 @@ async function showList(): Promise<void> {
             }
           }
         }
-        if (r.saved) await store.remove(r.saved.id);
+        if (r.saved) {
+          await store.remove(r.saved.id);
+          setFileChoice(r.saved.id, null);
+        }
         await store.removeDraft(r.slug).catch(() => {});
         await drafts.remove(r.slug);
         showList();

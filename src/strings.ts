@@ -24,7 +24,7 @@ export const S = {
   list: {
     title: 'Letters',
     modeServer: 'Saving to the letters/ folder on the computer running the dev server.',
-    modeBrowser: 'Saving in this browser only. Nothing is uploaded.',
+    modeBrowser: 'Your letters stay in this browser. Nothing is uploaded.',
     modeLinks: 'Your letters stay in this browser. Creating a link uploads a locked copy that opens only with that link, and with a code if you want.',
     namePlaceholder: 'Who is it for? (optional)',
     add: 'New letter',
@@ -41,7 +41,8 @@ export const S = {
     copy: 'Copy link',
     copied: 'Copied ✓',
     open: 'Open',
-    download: 'Letter file',
+    download: 'Download',
+    fileOnly: 'Only in this browser',
     remove: 'Delete',
     /** `online` also names what happens to the link; `null` = the letter has none. */
     confirmRemove: (name: string, online: 'copy' | 'link' | null) =>
@@ -122,10 +123,37 @@ To only redo the writing, open the letter and use Clear instead.`,
     open: 'Open',
     done: 'Done',
     serverNote: 'The link works once the site is built and online (npm run build, then upload dist/).',
-    browserNote:
-      'The letter is only in this browser. To send it, download the letter file and put it into the letters/ folder of your hosted site.',
-    download: 'Download letter file',
-    noCrypto: 'Downloading the letter file needs https or localhost.',
+    ownSite: 'Do you run your own copy of this site?',
+    browserNote: 'Download the encrypted letter and put it into the letters/ folder of your site. Then this link opens it.',
+    download: 'Encrypted letter',
+    noCrypto: 'Downloading the encrypted letter needs https or localhost.',
+  },
+
+  /** A letter saved as one HTML file: the dialog, and what the file itself says. */
+  letterFile: {
+    ways: 'How do you want to send it?',
+    wayLink: 'Private link',
+    wayFile: 'Only as a file',
+    what: 'Download the whole letter as one file and send it yourself, for example by email. Nothing is uploaded.',
+    lock: 'Lock it with a password',
+    lockHint: 'Without one, anyone who has the file can open it.',
+    password: 'Password',
+    passwordHint: 'Send it another way than the file. A forgotten password can’t be recovered, but you can download the letter again here.',
+    copy: 'Copy',
+    download: 'Download letter',
+    preparing: 'Preparing …',
+    failed: 'The file couldn’t be made. Please check your connection and try again.',
+    opens: 'It opens in a browser, best on a computer. iPhones often only show a preview: there an unlocked letter appears as a picture that doesn’t move, and a locked one can’t be opened.',
+    also: 'Download as a file',
+    back: 'Back',
+
+    title: 'A letter for you',
+    locked: 'This letter is locked.',
+    lead: 'Type the password you got from the person who wrote it.',
+    wrong: 'That’s not the right password.',
+    cannotUnlock: 'This app can’t unlock it. Please open the file in a browser on a computer.',
+    stillHint: 'Open this file in a browser on a computer to watch the letter write itself.',
+    stillLocked: 'This letter is locked. Please open the file in a browser on a computer.',
   },
 
   letter: {
@@ -142,6 +170,7 @@ To only redo the writing, open the letter and use Clear instead.`,
     skip: 'Skip',
     replay: 'Replay',
     turnBack: 'Front',
+    report: 'Report this letter',
     /** Optional line under every letter. Keep personal settings out of here: this file is public. */
     footer: '',
   },

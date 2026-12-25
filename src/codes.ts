@@ -20,6 +20,17 @@ export function newPin(): string {
 }
 export const showPin = (pin: string) => `${pin.slice(0, 3)} ${pin.slice(3)}`;
 
+/**
+ * For a letter saved as a file. Nobody can count wrong tries there, so it is much longer than the 6 digits:
+ * 12 random characters are about 59 bits.
+ */
+export function newPassword(): string {
+  const c = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => ALPHABET[b % ALPHABET.length]).join('');
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`;
+}
+/** However it is typed: with or without the dashes, spaces or capitals. */
+export const cleanPassword = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9]/g, '');
+
 export function slugify(name: string): string {
   return (
     name
