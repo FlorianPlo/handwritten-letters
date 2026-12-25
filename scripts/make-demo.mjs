@@ -1,5 +1,16 @@
-// Generates examples/demo.json, the example letter shown on the demo site (code: "demo").
-import { writeFile } from 'node:fs/promises';
+// Generates examples/demo.json, the typed placeholder for the example letter (code: "demo").
+// A real, handwritten one is put in its place by scripts/use-recording.mjs (see docs/record-example.md).
+import { readFile, writeFile } from 'node:fs/promises';
+
+const target = new URL('../examples/demo.json', import.meta.url);
+
+// Handwriting can't be generated again, so only the placeholder is replaced without asking.
+const old = await readFile(target, 'utf8').then((s) => JSON.parse(s), (e) => (e.code === 'ENOENT' ? null : { broken: true }));
+if (old && old.example?.placeholder !== true && !process.argv.includes('--force')) {
+  console.error('examples/demo.json is a recorded letter, not the placeholder. Nothing was changed.');
+  console.error('To go back to the typed placeholder anyway: npm run demo -- --force');
+  process.exit(1);
+}
 
 let seed = 42;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
@@ -19,9 +30,9 @@ function typed(text, start) {
 
 const body =
   'Dear friend,\n\n' +
-  'this letter writes itself the way it was written, in the same order and rhythm.\n\n' +
-  'With an iPad and a pencil it replays real handwriting, stroke by stroke. You can also type, add photos, and pick a card for the front.\n\n' +
-  'Write your own, and send everyone their own private link.';
+  'this letter is only typed, but it takes its time: one character after the other, as if someone was writing it right now.\n\n' +
+  'Written with an Apple Pencil on an iPad, it would be real handwriting, stroke by stroke. You can also add photos and pick a card for the front.\n\n' +
+  'Who would you write to?';
 const bodyTimes = typed(body, 500);
 
 // A hand-drawn-looking heart after the text.
@@ -51,6 +62,8 @@ const back = {
 };
 
 const letter = {
+  /** About this file: `placeholder` says whether the real recording is still missing; the start page reserves the space for the sheet with the rest. */
+  example: { placeholder: true, format: 'portrait', backH: back.h },
   v: 2,
   id: 'demo',
   name: 'friend',
@@ -62,5 +75,5 @@ const letter = {
   createdAt: '2026-12-22T00:00:00.000Z',
   updatedAt: '2026-12-22T00:00:00.000Z',
 };
-await writeFile(new URL('../examples/demo.json', import.meta.url), JSON.stringify(letter, null, 1));
-console.log('wrote examples/demo.json');
+await writeFile(target, JSON.stringify(letter, null, 1));
+console.log('wrote examples/demo.json (typed placeholder)');

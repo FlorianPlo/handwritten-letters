@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <!--
+    DRAFT, not checked by a lawyer. To check before the site is made known:
+      - Fill in OWNER in src/strings.home.ts (name, address, e-mail, date). Empty values show up as yellow blanks.
+      - Imprint: a small private site usually needs the name and the place of residence (§ 25 Abs. 5 MedienG),
+        the GDPR needs a way to contact you. Decide whether the full address has to be here.
+      - Where the pages are hosted. The text says GitHub Pages; change it if they move.
+      - Cloudflare: accept their data processing agreement in the dashboard, and check that logging is still off
+        for the link service (worker/wrangler.jsonc).
+      - The periods: 1 year for letters and 90 days for reports are set in worker/src/config.ts.
+    The text itself is in src/strings.home.ts.
+  -->
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#f4f1ea" />
+    <meta name="color-scheme" content="light" />
+    <title>Privacy and imprint – Handwritten letters</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="../src/privacy.ts"></script>
+  </body>
+</html>
