@@ -28,7 +28,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+        env:
+          # Address of the link service (see worker/README.md). Not set: the site works without links, as before.
+          VITE_LINK_API: ${{ vars.LINK_API }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

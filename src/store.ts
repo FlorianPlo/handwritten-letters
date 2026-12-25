@@ -175,6 +175,14 @@ const browserStore: LetterStore = {
   listDrafts: async () => [],
 };
 
+/** Puts a saved letter back (from a backup) if this browser doesn't have it, or only an older version. */
+export async function putLetter(l: Letter): Promise<boolean> {
+  const have = await idb<Letter | undefined>('letters', 'readonly', (s) => s.get(l.id));
+  if (have && have.updatedAt >= l.updatedAt) return false;
+  await idb('letters', 'readwrite', (s) => s.put(normalizeLetter(l)));
+  return true;
+}
+
 export async function letterStore(): Promise<LetterStore> {
   return (await detectMode()) === 'server' ? serverStore : browserStore;
 }
@@ -190,7 +198,22 @@ export async function letterFile(letter: Letter): Promise<{ name: string; conten
   return { name: `${await fileNameFor(letter.id)}.json`, content: JSON.stringify(await seal(letter, letter.id)) };
 }
 
-/** Recipient side: find a letter by its code. */
+/** Address of the link service, set when the site is built. Empty: this copy of the site has none. */
+export function linkApi(): string {
+  const v = String(import.meta.env.VITE_LINK_API ?? '').trim().replace(/\/+$/, '');
+  return v.startsWith('/') ? new URL(v, location.origin).href : v;
+}
+
+/** The letter may well exist, but nobody could be asked. */
+export class LetterUnreachable extends Error {}
+
+const fromService = new WeakSet<Letter>();
+/** Did this letter come from the link service (and not from this site or this browser)? */
+export function isFromService(l: Letter): boolean {
+  return fromService.has(l);
+}
+
+/** Recipient side: find a letter by its code. Throws LetterUnreachable when it can't be looked up right now. */
 export async function loadLetter(code: string): Promise<Letter | null> {
   // Preview of an unsaved draft on this device.
   if (code.startsWith('draft:')) {
@@ -206,21 +229,48 @@ export async function loadLetter(code: string): Promise<Letter | null> {
   } catch {
     /* ignore */
   }
-  // Published, encrypted file.
+  let unreachable = false;
   if (cryptoAvailable()) {
-    try {
-      const res = await fetch(rootUrl(`letters/${await fileNameFor(code)}.json`), { cache: 'no-store' });
-      if (res.ok) return normalizeLetter(await unseal<Letter>((await res.json()) as Sealed, code));
-    } catch {
-      /* fall through */
+    const file = await fileNameFor(code);
+    const open = async (res: Response) => normalizeLetter(await unseal<Letter>((await res.json()) as Sealed, code));
+    // Published, encrypted file on this site.
+    const own = await fetch(rootUrl(`letters/${file}.json`), { cache: 'no-store' }).catch(() => null);
+    if (!own) unreachable = true;
+    if (own?.ok) {
+      try {
+        return await open(own);
+      } catch {
+        /* not a letter (some hosts answer everything with a page) */
+      }
+    }
+    // Sent through the link service. It only learns the file name, never the code.
+    const api = linkApi();
+    if (api) {
+      const res = await fetch(`${api}/letters/${file}`, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => null);
+      if (!res || (!res.ok && res.status !== 404)) unreachable = true;
+      if (res?.ok) {
+        try {
+          const l = await open(res);
+          fromService.add(l);
+          return l;
+        } catch {
+          // Cut off on the way, most likely.
+          unreachable = true;
+        }
+      }
     }
   }
   // Dev server over plain http (e.g. the iPad on the LAN), where WebCrypto isn't available.
-  try {
-    return normalizeLetter(await json<Letter>('GET', `letters/${code}`));
-  } catch {
-    return null;
+  // Only there: anywhere else this would hand the code to the web host.
+  if (!cryptoAvailable() && (await detectMode()) === 'server') {
+    try {
+      return normalizeLetter(await json<Letter>('GET', `letters/${code}`));
+    } catch {
+      return null;
+    }
   }
+  if (unreachable) throw new LetterUnreachable();
+  return null;
 }
 
 export function download(name: string, content: string, type = 'application/json'): void {
@@ -233,8 +283,8 @@ export function download(name: string, content: string, type = 'application/json
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Works on plain http too (the iPad talks to the dev server over the LAN). */
-export async function copyText(text: string): Promise<boolean> {
+/** Works on plain http too (the iPad talks to the dev server over the LAN). An open <dialog> has to be passed as `inside`: nothing outside it can be selected. */
+export async function copyText(text: string, inside: HTMLElement = document.body): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(text);
@@ -248,7 +298,7 @@ export async function copyText(text: string): Promise<boolean> {
   ta.setAttribute('readonly', '');
   ta.style.position = 'fixed';
   ta.style.opacity = '0';
-  document.body.appendChild(ta);
+  inside.appendChild(ta);
   ta.select();
   ta.setSelectionRange(0, text.length);
   const ok = document.execCommand('copy');

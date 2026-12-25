@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The account comes from `wrangler login`. Never put an account id in this file.
+  "name": "letter-links",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  // No request logs: they would contain IP addresses and file names.
+  "observability": { "enabled": false },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "letter-links" }],
+  "durable_objects": { "bindings": [{ "name": "LIMITS", "class_name": "Limits" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Limits"] }],
+  // Hourly, a small batch each time: deletes whatever has expired.
+  "triggers": { "crons": ["17 * * * *"] },
+  // ALLOWED_ORIGINS and ADMIN_TOKEN are secrets (see README.md), so this file stays free of personal addresses.
+  "secrets": { "required": ["ALLOWED_ORIGINS"] },
+
+  // Only for trying it out on this computer (npm run dev). Never deployed.
+  "env": {
+    "local": {
+      "secrets": { "required": [] },
+      "vars": { "ALLOWED_ORIGINS": "http://localhost:*,https://localhost:*,http://127.0.0.1:*,https://127.0.0.1:*" },
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "letter-links-local" }],
+      "durable_objects": { "bindings": [{ "name": "LIMITS", "class_name": "Limits" }] },
+      "triggers": { "crons": [] }
+    }
+  }
+}

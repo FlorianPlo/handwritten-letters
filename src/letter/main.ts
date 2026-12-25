@@ -6,8 +6,10 @@ import { Player } from '../player';
 import { holdFlow, stirFlow } from '../flow';
 import { mountBackground, preloadPreset } from '../presets';
 import { preloadImages, SurfaceCanvas } from '../render';
-import { loadLetter } from '../store';
+import { LinkError, sendReport, type Report } from '../share';
+import { isFromService, LetterUnreachable, loadLetter } from '../store';
 import { S } from '../strings';
+import { L } from '../strings.link';
 import type { Letter } from '../types';
 
 const app = document.getElementById('app')!;
@@ -32,11 +34,28 @@ function askCode(message = ''): void {
   });
 }
 
+/** Not the same as "doesn't exist": the link is probably fine. */
+function unreachable(): void {
+  app.innerHTML = `
+    <main class="center"><div class="ask">
+      <h1>${L.letter.unreachable}</h1>
+      <p class="muted">${L.letter.unreachableHint}</p>
+      <button class="primary">${L.letter.retry}</button>
+    </div></main>`;
+  app.querySelector('button')!.addEventListener('click', () => void start());
+}
+
 async function start(): Promise<void> {
   const code = codeFromHash();
   if (!code) return askCode();
   app.innerHTML = `<main class="center"><p class="muted">${S.letter.loading}</p></main>`;
-  const letter = await loadLetter(code);
+  let letter: Letter | null;
+  try {
+    letter = await loadLetter(code);
+  } catch (err) {
+    if (err instanceof LetterUnreachable) return unreachable();
+    throw err;
+  }
   if (!letter) return askCode(S.letter.notFound);
   await Promise.all([
     preloadImages([...letter.front.items, ...letter.back.items]),
@@ -94,6 +113,7 @@ function showCard(l: Letter, animateIn: boolean): void {
       </div>
       ${l.photo ? `<figure class="photo" hidden><img alt="" decoding="async" loading="lazy" src="${l.photo}" /></figure>` : ''}
       ${S.letter.footer ? `<p class="footer" hidden>${esc(S.letter.footer)}</p>` : ''}
+      ${isFromService(l) ? `<button class="ghost muted report" hidden>${L.letter.report}</button>` : ''}
     </main>`;
 
   const $ = <T extends HTMLElement = HTMLElement>(sel: string) => app.querySelector(sel) as T;
@@ -108,6 +128,8 @@ function showCard(l: Letter, animateIn: boolean): void {
   const frontBtn = $<HTMLButtonElement>('[data-act="front"]');
   const photo = app.querySelector<HTMLElement>('.photo');
   const footer = app.querySelector<HTMLElement>('.footer');
+  const report = app.querySelector<HTMLElement>('.report');
+  report?.addEventListener('click', () => openReport(l.id));
 
   // Front: finished card.
   mountBackground($('.front .preset-layer'), l.front, true, format);
@@ -132,6 +154,7 @@ function showCard(l: Letter, animateIn: boolean): void {
     replayBtn.hidden = !on;
     if (footer) footer.hidden = !on;
     if (photo) photo.hidden = !on;
+    if (report) report.hidden = !on;
     if (on && !reduced) {
       for (const el of [photo, footer]) {
         el?.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 700, easing: 'ease-out' });
@@ -293,6 +316,56 @@ function showCard(l: Letter, animateIn: boolean): void {
       { duration: 800, easing: 'cubic-bezier(.2,.8,.2,1)' },
     );
   }
+}
+
+// ---------------------------------------------------------------- report (letters from the link service only)
+
+function openReport(code: string): void {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'report-dialog';
+  dlg.setAttribute('aria-labelledby', 'report-title');
+  dlg.innerHTML = `
+    <form>
+      <h2 id="report-title">${L.report.title}</h2>
+      <fieldset>
+        <legend>${L.report.reason}</legend>
+        ${Object.entries(L.report.reasons).map(([k, v]) => `<label><input type="radio" name="reason" value="${k}" required /> ${v}</label>`).join('')}
+      </fieldset>
+      <label class="message">${L.report.message}<textarea name="message" rows="3" maxlength="2000"></textarea></label>
+      <label><input type="checkbox" name="link" /> <span>${L.report.withLink}<br /><span class="muted">${L.report.withLinkHint}</span></span></label>
+      <p class="status" role="alert"></p>
+      <div class="row"><button class="primary">${L.report.send}</button><button type="button" data-act="close">${L.report.cancel}</button></div>
+    </form>`;
+  const form = dlg.querySelector('form')!;
+  const status = dlg.querySelector('.status')!;
+  const send = dlg.querySelector<HTMLButtonElement>('.primary')!;
+  dlg.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('[data-act="close"]')) dlg.close();
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const report: Report = { reason: data.get('reason') as Report['reason'] };
+    const message = String(data.get('message') ?? '').trim();
+    if (message) report.message = message;
+    if (data.get('link')) report.link = location.href;
+    send.disabled = true;
+    send.textContent = L.report.sending;
+    status.textContent = '';
+    try {
+      await sendReport(code, report);
+      dlg.innerHTML = `<h2 id="report-title">${L.report.title}</h2><p role="status">${L.report.done}</p><div class="row"><button class="primary" data-act="close">${L.report.close}</button></div>`;
+      dlg.querySelector('button')!.focus();
+    } catch (err) {
+      send.disabled = false;
+      send.textContent = L.report.send;
+      const kind = err instanceof LinkError ? err.kind : 'service';
+      status.textContent = kind === 'limit' ? L.report.limit : kind === 'gone' ? L.problem.gone : L.report.failed;
+    }
+  });
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 window.addEventListener('hashchange', () => void start());

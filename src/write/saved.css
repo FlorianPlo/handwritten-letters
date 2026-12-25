@@ -1,0 +1,21 @@
+/* The dialog after saving, and the one for a delete link. Size, paper and h2 come from .dialog in write.css. */
+dialog.saved {
+  width: min(480px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100dvh - 2 * var(--gutter));
+  overflow-y: auto;
+  margin: auto;
+  border: 0;
+  color: inherit;
+}
+dialog.saved:not([open]) { display: none; }
+dialog.saved::backdrop { background: rgba(20, 26, 40, 0.5); }
+dialog.saved h2 { overflow-wrap: anywhere; }
+dialog.saved p { line-height: 1.45; }
+dialog.saved a { color: inherit; }
+dialog.saved .outcome:empty { display: none; }
+dialog.saved .outcome.bad { color: #9b2c1f; }
+dialog.saved .changed { display: grid; gap: 10px; justify-items: start; }
+/* Quiet: rarely needed, but it has to be findable. */
+dialog.saved .manage { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+dialog.saved .manage .row { margin-left: -14px; gap: 0 4px; }
+dialog.saved :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

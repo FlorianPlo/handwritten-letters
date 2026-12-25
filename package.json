@@ -7,7 +7,11 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit -p .",
     "demo": "node scripts/make-demo.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:worker": "npm --prefix worker test",
+    "links": "npm --prefix worker run dev",
+    "try": "node worker/scripts/try.mjs",
+    "example": "node scripts/use-recording.mjs"
   },
   "type": "module",
   "dependencies": {
