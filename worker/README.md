@@ -54,7 +54,7 @@ Ctrl+C stops both. For another port: `PORT=5500 npm run try`.
 
 ## Going live
 
-**Not done yet.** Nothing has been created or deployed. All commands run in this folder (`cd worker`).
+All commands run in this folder (`cd worker`).
 
 1. Log in and create the bucket. Cloudflare asks you to enable R2 once in the dashboard, which can need a payment method
    even if you stay in the free part.
