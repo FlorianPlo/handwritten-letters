@@ -152,10 +152,10 @@
 .inks .custom:focus-within { outline: 2px solid #2f5fa8; outline-offset: -2px; border-radius: 8px; }
 .inks .custom:not(:has(:focus-visible)) { outline: none; }
 
-/* Leaves the card in view below, to see each design on it. */
+/* Leaves part of the card in view below, to see each design on it. */
 .designs {
   width: min(460px, var(--panel-w));
-  max-height: min(var(--panel-h), max(38vh, 230px));
+  max-height: min(var(--panel-h), max(56vh, 230px));
   padding: 10px;
   grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
   gap: 6px;
@@ -184,6 +184,7 @@
 .is-typing .done { display: inline-flex; }
 .bar .in-more-small { display: none; }
 
+.choose-card { display: flex; width: max-content; margin: 0 auto 12px; min-height: 44px; }
 /* The four tools stand side by side wherever there's room for them. */
 @media (min-width: 372px) {
   .tool-menu .pick { display: none; }

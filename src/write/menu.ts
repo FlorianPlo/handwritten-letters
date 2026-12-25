@@ -90,7 +90,7 @@ export function setupMenus(root: HTMLElement, bar: HTMLElement, on: { open(id: s
       if (!panel) shield.hidden = true;
     };
     const timer = window.setTimeout(gone, 350);
-    for (const t of ['pointerup', 'pointercancel']) shield.addEventListener(t, () => setTimeout(gone), { once: true });
+    for (const t of ['pointerup', 'pointercancel']) shield.addEventListener(t, gone, { once: true });
   });
   // No scrolling, no emulated mouse events, and the focus stays in a text being typed.
   for (const t of ['touchstart', 'touchmove', 'mousedown', 'contextmenu'])

@@ -339,6 +339,7 @@ function showEditor(draft: Draft): void {
           </div>
         </div>
         <p class="hint" aria-live="polite"></p>
+        <button class="choose-card in-more" data-act="choose-card" data-only="front">${S.editor.chooseCard}</button>
         <div class="sheet">
           <div class="preset-layer"></div>
           <div class="guides"></div>
@@ -1479,6 +1480,10 @@ function showEditor(draft: Draft): void {
       case 'finger':
         fingerDraws = !fingerDraws;
         localStorage.setItem('hl-finger', fingerDraws ? '1' : '0');
+        break;
+      case 'choose-card':
+        // On small screens the design button is inside "More", where nobody new would look for it.
+        $('.lift[data-menu="designs"]').click();
         break;
       case 'bg-photo':
         $<HTMLInputElement>('.pick-bg').click();
