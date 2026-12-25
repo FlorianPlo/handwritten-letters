@@ -6,7 +6,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit -p .",
-    "demo": "node scripts/make-demo.mjs"
+    "demo": "node scripts/make-demo.mjs",
+    "test": "vitest run"
   },
   "type": "module",
   "dependencies": {
@@ -14,8 +15,10 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "esbuild@0.28.2": true

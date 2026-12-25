@@ -81,10 +81,15 @@ export interface Surface {
 
 export type SurfaceKind = 'front' | 'back';
 
+/** Which way round the card is. */
+export type CardFormat = 'portrait' | 'landscape';
+
 export interface LetterInput {
   name: string;
   slug: string;
   w: number;
+  /** Missing in older letters: portrait. */
+  format?: CardFormat;
   front: Surface;
   back: Surface;
   /** Optional photo shown under the letter at the end (data: URL). */

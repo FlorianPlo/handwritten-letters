@@ -9,7 +9,8 @@ import { mountDance } from './dance';
 import { mountFlow } from './flow';
 import { mountMolten } from './molten';
 import { mountShore } from './shore';
-import type { Surface } from './types';
+import { formatOf } from './format';
+import type { CardFormat, Surface } from './types';
 
 export type PresetGroup = 'winter' | 'birthday' | 'simple';
 
@@ -402,7 +403,8 @@ export function presetById(id: string | null | undefined): Preset | undefined {
  * SVG markup with ids made unique, so several copies on one page (thumbnails, card)
  * don't point at each other's gradients and masks.
  */
-export function presetMarkup(id: string | null | undefined, animated = true): string {
+export function presetMarkup(id: string | null | undefined, animated = true, format: CardFormat = 'portrait'): string {
+  void format;
   const p = presetById(id);
   if (!p) return '';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -413,8 +415,27 @@ export function presetMarkup(id: string | null | undefined, animated = true): st
     .replace(/url\(#([^)]+)\)/g, `url(#$1-${u})`);
 }
 
+/** Designs that are offered for a format. */
+export function presetsFor(format: CardFormat): Preset[] {
+  void format;
+  return PRESETS;
+}
+
+/** Resolves once the design can be shown without popping in. */
+export async function preloadPreset(id: string | null | undefined, format: CardFormat = 'portrait'): Promise<void> {
+  void id;
+  void format;
+}
+
 /** Puts a surface's background (a design or a full-card photo) behind it. */
-export function mountBackground(el: HTMLElement, s: Pick<Surface, 'preset' | 'background' | 'layers' | 'flair'>, animated = true): void {
+export function mountBackground(el: HTMLElement, s: Pick<Surface, 'preset' | 'background' | 'layers' | 'flair'>, animated = true, format: CardFormat = 'portrait'): void {
+  if (s.background && s.layers?.length && formatOf({ format }) === 'landscape') {
+    // Animated photo fronts are drawn for portrait: show their middle instead of stretching them.
+    const box = document.createElement('div');
+    box.style.cssText = `position:absolute;left:0;width:100%;aspect-ratio:${W}/${H};top:50%;transform:translateY(-50%)`;
+    el.replaceChildren(box);
+    return mountBackground(box, s, animated);
+  }
   if (s.background && s.layers?.length && s.flair === 'molten') mountMolten(el, s.background, s.layers);
   else if (s.background && s.layers?.length && s.flair === 'flow') mountFlow(el, s.background, s.layers);
   else if (s.background && s.layers?.length && s.flair === 'shore') mountShore(el, s.background, s.layers);
@@ -427,7 +448,7 @@ export function mountBackground(el: HTMLElement, s: Pick<Surface, 'preset' | 'ba
     img.decoding = 'async';
     img.src = s.background;
     el.append(img);
-  } else el.innerHTML = presetMarkup(s.preset, animated);
+  } else el.innerHTML = presetMarkup(s.preset, animated, format);
 }
 
 /** Whether light ink reads better on this surface. */

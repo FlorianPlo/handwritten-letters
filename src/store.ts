@@ -1,12 +1,14 @@
 import { newCode } from './codes';
 import { cryptoAvailable, fileNameFor, seal, unseal, type Sealed } from './crypto';
 import { normalizeSurface } from './migrate';
-import type { Letter, LetterInput, LetterMeta, Surface } from './types';
+import type { CardFormat, Letter, LetterInput, LetterMeta, Surface } from './types';
 
 /** A letter being written. Lives in the browser (IndexedDB), mirrored to the dev server if there is one. */
 export interface Draft {
   slug: string;
   name: string;
+  /** Missing in older drafts: portrait. */
+  format?: CardFormat;
   front: Surface;
   back: Surface;
   photo: string | null;

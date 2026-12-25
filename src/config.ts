@@ -14,6 +14,7 @@ export const GUIDES = { marginX: 60, top: 110, line: 72 };
 /** Same outer spacing on every page and every screen size (CSS px). */
 export const PAGE_GUTTER = 16;
 export const CARD_MAX_W = 520;
+export const CARD_MAX_W_LANDSCAPE = 760;
 export const SHEET_MAX_W = 860;
 
 export const PAPER = '#fcfaf4';

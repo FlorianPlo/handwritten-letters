@@ -41,6 +41,13 @@ export class Player {
     this.onEnd?.();
   }
 
+  /** Draws the current state again, after the canvas got a new size. */
+  refresh(): void {
+    this.sc.bakeAll(this.items.slice(0, this.idx));
+    this.lastAmount = -1;
+    if (!this.playing) this.sc.frame();
+  }
+
   stop(): void {
     cancelAnimationFrame(this.raf);
     this.raf = 0;

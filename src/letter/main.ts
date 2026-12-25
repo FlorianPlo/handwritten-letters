@@ -1,9 +1,10 @@
 import '../base.css';
 import './letter.css';
-import { BACK_REPLAY, CANVAS_W, CARD_MAX_W, PAGE_GUTTER } from '../config';
+import { BACK_REPLAY, CANVAS_W, CARD_MAX_W, CARD_MAX_W_LANDSCAPE, PAGE_GUTTER } from '../config';
+import { cardWidth, formatOf } from '../format';
 import { Player } from '../player';
 import { holdFlow, stirFlow } from '../flow';
-import { mountBackground } from '../presets';
+import { mountBackground, preloadPreset } from '../presets';
 import { preloadImages, SurfaceCanvas } from '../render';
 import { loadLetter } from '../store';
 import { S } from '../strings';
@@ -37,7 +38,10 @@ async function start(): Promise<void> {
   app.innerHTML = `<main class="center"><p class="muted">${S.letter.loading}</p></main>`;
   const letter = await loadLetter(code);
   if (!letter) return askCode(S.letter.notFound);
-  await preloadImages([...letter.front.items, ...letter.back.items]);
+  await Promise.all([
+    preloadImages([...letter.front.items, ...letter.back.items]),
+    letter.front.background ? undefined : preloadPreset(letter.front.preset, formatOf(letter)),
+  ]);
   // The preview inside the editor skips the landing screen.
   if (code.startsWith('draft:')) showCard(letter, false);
   else landing(letter);
@@ -57,15 +61,17 @@ function landing(l: Letter): void {
 // ---------------------------------------------------------------- card
 
 function showCard(l: Letter, animateIn: boolean): void {
-  const cardW = Math.min(window.innerWidth - 2 * PAGE_GUTTER, CARD_MAX_W);
-  const frontH = (cardW * l.front.h) / CANVAS_W;
-  const backH = (cardW * l.back.h) / CANVAS_W;
+  const format = formatOf(l);
+  const fit = () => cardWidth(format, window.innerWidth, window.innerHeight, PAGE_GUTTER, CARD_MAX_W, CARD_MAX_W_LANDSCAPE);
+  let cardW = fit();
+  let frontH = (cardW * l.front.h) / CANVAS_W;
+  let backH = (cardW * l.back.h) / CANVAS_W;
 
   /** Swiping this front moves its pictures; only a tap turns the card. */
   const flows = l.front.flair === 'flow' && !!l.front.layers?.length && !reduced;
 
   app.innerHTML = `
-    <main class="stage">
+    <main class="stage" data-format="${format}">
       <div class="scene" style="width:${cardW}px">
         <div class="shadow"></div>
         <div class="flipper" style="height:${frontH}px">
@@ -104,11 +110,14 @@ function showCard(l: Letter, animateIn: boolean): void {
   const footer = app.querySelector<HTMLElement>('.footer');
 
   // Front: finished card.
-  mountBackground($('.front .preset-layer'), l.front);
+  mountBackground($('.front .preset-layer'), l.front, true, format);
   const front = new SurfaceCanvas(app.querySelector('.front > canvas')!);
-  front.resize(cardW, l.front.h);
-  front.bakeAll(l.front.items);
-  front.frame();
+  const drawFront = () => {
+    front.resize(cardW, l.front.h);
+    front.bakeAll(l.front.items);
+    front.frame();
+  };
+  drawFront();
 
   // Back: written by the player.
   const back = new SurfaceCanvas(app.querySelector('.back > canvas')!);
@@ -255,6 +264,24 @@ function showCard(l: Letter, animateIn: boolean): void {
       springTo(0);
     }
   });
+
+  // The phone was turned, or the window changed: same card, new size. (Height alone changes all the time on phones.)
+  let viewW = window.innerWidth;
+  const onResize = () => {
+    if (!scene.isConnected) return window.removeEventListener('resize', onResize);
+    if (window.innerWidth === viewW) return;
+    viewW = window.innerWidth;
+    cardW = fit();
+    frontH = (cardW * l.front.h) / CANVAS_W;
+    backH = (cardW * l.back.h) / CANVAS_W;
+    scene.style.width = `${cardW}px`;
+    $('.face.front').style.height = `${frontH}px`;
+    flipper.style.height = `${isBack(angle) ? backH : frontH}px`;
+    drawFront();
+    back.resize(cardW, l.back.h);
+    player.refresh();
+  };
+  window.addEventListener('resize', onResize);
 
   render();
   if (animateIn && !reduced) {

@@ -79,6 +79,18 @@ export function textBox(item: TextItem): { x: number; y: number; w: number; h: n
   return { x: item.x, y: item.y, w: item.w, h: Math.max(1, layoutText(item).length) * item.size * TEXT_LINE };
 }
 
+/** Box around any item, in logical units. */
+export function itemBox(it: Item): { x: number; y: number; w: number; h: number } {
+  if (it.kind === 'text') return textBox(it);
+  if (it.kind === 'image') return { x: it.x, y: it.y, w: it.w, h: it.h };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of it.points) {
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  const pad = it.size / 2;
+  return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + it.size, h: y1 - y0 + it.size };
+}
+
 /** Box of every visible character, for rubbing out single letters. */
 export function charBoxes(item: TextItem): { i: number; x: number; y: number; w: number; h: number }[] {
   const lines = layoutText(item);

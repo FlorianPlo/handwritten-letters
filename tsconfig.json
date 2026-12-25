@@ -11,5 +11,5 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "plugin", "vite.config.ts"]
+  "include": ["src", "plugin", "tests", "vite.config.ts"]
 }
