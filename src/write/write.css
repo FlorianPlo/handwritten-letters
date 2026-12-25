@@ -4,22 +4,27 @@
 .list .mode { margin: 6px 0 16px; }
 .list ul { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
 .list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 4px 6px;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 8px 8px 8px 4px;
 }
-.list li .name { border: 0; background: none; font-weight: 600; font-size: 1.05rem; justify-content: flex-start; padding: 0 10px; }
-.list li .status { color: var(--ink-soft); font-size: 0.9em; padding-right: 4px; text-align: right; }
+/* The name takes what's left; a long status moves below it. */
+.list li .name { flex: 1 1 auto; max-width: 100%; border: 0; background: none; font-weight: 600; font-size: 1.05rem; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 0 10px; }
+.list li .status { color: var(--ink-soft); font-size: 0.9em; margin: 0; padding: 0 10px; display: grid; gap: 2px; text-align: right; }
+@media (max-width: 519px) { .list li .status { text-align: left; } }
 .list li.is-saved .status { color: #2e5b3c; }
-.list li .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-left: 10px; }
+.list li .actions { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-left: 10px; }
+.list li .actions.solo { flex: none; padding-left: 0; }
 .list li .actions:empty { display: none; }
+.list a.button { color: inherit; }
 .list .add { display: flex; gap: 8px; }
-.list .add input { flex: 1; min-width: 0; }
+.list .add input { flex: 1; min-width: 0; min-height: 44px; }
+.list .add button, .list .actions > *, .list footer > * { min-height: 44px; }
 .list footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 
 /* ---------- editor ---------- */
@@ -32,91 +37,256 @@
   user-select: none;
   -webkit-touch-callout: none;
 }
+/*
+ * The bar has two rows of 44 px at most, at any width. What doesn't fit is in a menu, never cut off:
+ *   under 372   the four tools are a menu too
+ *   under 440   Preview is under "More"
+ *   under 760   icons and samples instead of words; Image, Card design … are under "More"
+ *   under 1180  the tools are icons; − Space and End photo are under "More"
+ *   phones held sideways: both rows become one
+ */
 .bar {
+  position: relative;
+  z-index: 5;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
-  padding: max(8px, env(safe-area-inset-top)) 0 8px;
+  padding: max(6px, env(safe-area-inset-top)) 0 6px;
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 .bar > .row {
+  flex-wrap: nowrap;
   padding: 0 max(var(--gutter), env(safe-area-inset-right)) 0 max(var(--gutter), env(safe-area-inset-left));
 }
-.bar input.name { width: 9em; min-width: 0; }
-/* Tool row: one scrollable line on narrow screens, wraps on wide ones. */
-.bar .tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-.bar .tools::-webkit-scrollbar { display: none; }
-.bar .tools > * { flex: none; }
-@media (min-width: 700px) {
-  .bar .tools { flex-wrap: wrap; overflow: visible; }
+.editor button { min-height: 44px; }
+.bar .row > *, .pair { flex: none; }
+.bar .spacer { flex: 1 1 0; }
+.bar .icon-btn { min-width: 44px; padding: 0 12px; }
+.bar [data-act='back'] { margin-left: -12px; padding-left: 6px; }
+.pair { display: flex; }
+.pair .icon-btn { padding: 0; width: 44px; }
+.icon, .caret { display: block; flex: none; }
+.caret { opacity: 0.55; }
+.editor :is(button, input):focus-visible, .overlay :is(button, a):focus-visible { outline: 2px solid #2f5fa8; outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .bar button:not(.on, .primary, :disabled):hover { background: rgba(27, 42, 74, 0.05); }
 }
-.group { display: inline-flex; gap: 8px; }
-
 
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; flex: none; }
-.seg button { border: 0; border-radius: 0; background: #fff; }
+.seg button { border: 0; border-radius: 0; background: #fff; min-height: 42px; min-width: 44px; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on, button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.seg button:focus-visible { outline-offset: -4px; }
+.seg button.on:focus-visible { outline-color: #fff; }
 
-.inks { display: inline-flex; align-items: center; gap: 6px; }
-.inks button, .inks .custom {
-  width: 30px;
-  height: 30px;
-  min-height: 0;
-  padding: 0;
+/* ---------- menus of the bar ---------- */
+.menu { display: flex; }
+.pick { gap: 8px; padding: 0 12px; }
+.pick .now { display: flex; align-items: center; gap: 8px; }
+.pick .sample { width: 44px; height: 24px; object-fit: cover; }
+.pick .sample.aa { width: auto; font-size: 18px !important; }
+.pick[aria-expanded='true'], .bar .icon-btn[aria-expanded='true'] { background: rgba(27, 42, 74, 0.08); }
+.pick.colour { width: 44px; padding: 0; }
+.pick.colour .ink { width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line), inset 0 0 0 2px #fff; border: 1px solid var(--line); }
+
+.panel {
+  position: fixed;
+  left: var(--panel-x, 0);
+  top: var(--panel-y, 0);
+  max-width: var(--panel-w);
+  max-height: var(--panel-h);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(20, 26, 40, 0.16);
+}
+.panel:not([data-open]) { display: none; }
+.menu-shield { position: absolute; inset: 0; z-index: 4; touch-action: none; }
+
+.options { display: grid; min-width: 180px; }
+.options button {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 12px;
+  background: transparent;
+}
+.options button.on { background: transparent; color: inherit; font-weight: 600; }
+.options .icon:last-child { margin-left: auto; width: 18px; visibility: hidden; }
+.options .on .icon:last-child { visibility: visible; }
+.options .sample { width: 60px; height: 28px; display: flex; align-items: center; justify-content: center; line-height: 1; font-weight: 400; }
+.options .sample.dot i { aspect-ratio: 1; border-radius: 50%; border: 1.5px solid var(--ink); }
+
+.inks { width: 212px; }
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; }
+.swatches button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.swatches button::before, .inks .custom i {
+  content: '';
+  width: 28px;
+  height: 28px;
+  flex: none;
   border-radius: 50%;
   background: var(--c);
-  border: 3px solid #fff;
-  box-shadow: 0 0 0 1px var(--line);
-  flex: none;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
+.inks .on::before, .inks .custom.on i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .inks .custom {
   position: relative;
-  overflow: hidden;
-  background: conic-gradient(#e0473f, #e8c341, #4bb26a, #3f86d8, #9a5bd1, #e0473f);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 11px;
+  border-top: 1px solid var(--line);
   cursor: pointer;
 }
+/* A ring in the colours to choose from; filled with the own colour once there is one. */
+.inks .custom i { background: var(--c, #fff); box-shadow: none; border: 4px solid; border-color: #c8553d #d9a441 #4f8a5b #3f73b5; }
 .inks .custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-.inks .on { box-shadow: 0 0 0 2px var(--ink); }
-.toggle { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 0.95em; }
+.inks .custom:focus-within { outline: 2px solid #2f5fa8; outline-offset: -2px; border-radius: 8px; }
+.inks .custom:not(:has(:focus-visible)) { outline: none; }
 
+/* Leaves the card in view below, to see each design on it. */
 .designs {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  padding: 2px max(var(--gutter), env(safe-area-inset-left)) 4px;
-  scrollbar-width: none;
+  width: min(460px, var(--panel-w));
+  max-height: min(var(--panel-h), max(38vh, 230px));
+  padding: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 6px;
 }
-.designs .dgroup { flex: none; display: grid; gap: 4px; }
-.designs .dgroup p { margin: 0; font-size: 0.75em; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; padding-left: 2px; }
-.designs .dgroup > div { display: flex; gap: 8px; }
-.designs .thumb {
-  flex: none;
-  flex-direction: column;
-  gap: 4px;
-  height: auto;
-  padding: 6px;
-  font-size: 0.8em;
-}
+.designs[data-open] { display: grid; }
+.designs[data-format='landscape'] { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+.designs p { grid-column: 1 / -1; margin: 8px 0 0; padding-left: 4px; font-size: 0.85em; color: var(--ink-soft); }
+.designs .thumb { flex-direction: column; justify-content: flex-start; gap: 5px; min-width: 0; padding: 6px; border-color: transparent; font-size: 0.8em; white-space: normal; line-height: 1.2; }
 .designs .thumb span {
   display: block;
-  width: 56px;
-  height: 79px;
+  width: 100%;
+  aspect-ratio: 1000 / 1414;
   border-radius: 3px;
   overflow: hidden;
   background: var(--paper);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: 0 0 0 1px var(--line);
 }
+.designs[data-format='landscape'] .thumb span { aspect-ratio: 1000 / 707; }
 .designs .thumb span svg, .designs .thumb span img { width: 100%; height: 100%; display: block; object-fit: cover; }
-.designs .thumb.photo span { display: grid; place-items: center; font-style: normal; font-size: 1.6em; color: var(--ink-soft); }
-.designs .thumb.photo i { font-style: normal; }
-.designs .thumb.on { background: #fff; color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.designs .thumb.photo span { display: grid; place-items: center; color: var(--ink-soft); }
+.designs .thumb.photo i { font-style: normal; font-size: 1.8em; }
+.designs .thumb.on { background: #fff; color: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+
+/* ---------- how much fits ---------- */
+.done { display: none; }
+.is-typing .done { display: inline-flex; }
+.bar .in-more-small { display: none; }
+
+/* The four tools stand side by side wherever there's room for them. */
+@media (min-width: 372px) {
+  .tool-menu .pick { display: none; }
+  .tool-menu .panel { display: block; position: static; max-width: none; max-height: none; overflow: visible; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none; }
+}
+/* Words on the buttons, and the actions next to the tools. */
+@media (min-width: 760px) and (min-height: 501px) {
+  .in-more { display: none; }
+  .in-more.wide-too { display: flex; }
+}
+@media (max-width: 809px) {
+  .pick .lbl { display: none; }
+}
+@media (max-width: 1179px) {
+  .tools .seg .lbl { display: none; }
+  .bar .lift-wide { display: none; }
+}
+@media (min-width: 1180px) and (min-height: 501px) {
+  .in-more.wide-too { display: none; }
+}
+/* While typing, "Done" needs the space. */
+@media (max-width: 1279px) {
+  .is-typing .lift { display: none; }
+  .is-typing .in-more { display: flex; }
+}
+/* Small: samples only. The rows dissolve, so "More" can sit where there's space for it. */
+@media (max-width: 759px), (max-height: 500px) {
+  .bar .lift, .bar .lbl { display: none; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1px 4px;
+    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+  }
+  .bar > .row { display: contents; padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); }
+  .bar .top > *, .bar .more-menu, .bar .done { order: 1; }
+  .bar .save { order: 2; padding: 0 10px; }
+  .bar::after { content: ''; order: 3; flex: 0 0 100%; } /* line break */
+  .bar .tools > * { order: 4; }
+  .bar .tools > .more-menu, .bar .tools > .done { order: 1; }
+  .bar .tools .spacer { display: none; }
+  .bar .pair { margin: 0 -4px; }
+  .bar .top .spacer { margin-left: -4px; }
+  .bar .icon-btn { padding: 0; }
+  .bar [data-act='back'] { margin-left: -4px; padding: 0; }
+  .bar .sides button { padding: 0 7px; }
+  .bar .tools .seg button { padding: 0; width: 44px; }
+  .pick { min-width: 44px; padding: 0 8px; gap: 5px; }
+  .pick .sample { width: 28px; }
+  .tools > .menu[data-for]:not(:has(.colour)) { flex: 1 1 0; }
+  .tools > .menu[data-for]:not(:has(.colour)) .pick { flex: 1; }
+  /* "Done" takes the place of "More" while typing. */
+  .is-typing .more-menu { display: none; }
+  /* Always two lines, so the card doesn't jump when the tool changes. */
+  .hint { display: grid; place-content: center; min-height: 2.6em; margin-block: 6px; }
+}
+@media (max-width: 439px) {
+  .bar .preview { display: none; }
+  .bar .in-more-small { display: flex; }
+}
+@media (max-width: 371px) {
+  .bar .sides, .bar .save { font-size: 0.95em; }
+  .bar .tools > .more-menu, .bar .tools > .done { order: 4; }
+  .bar .more-menu { margin-left: auto; }
+}
+/* A phone held sideways: one row, so the card gets the height. */
+@media (min-width: 740px) and (max-height: 500px) {
+  .bar { flex-wrap: nowrap; }
+  .bar::after { display: none; }
+  .bar .tools > *, .bar .tools > .more-menu, .bar .tools > .done { order: 1; }
+  .bar .top .spacer, .bar .tools .spacer { display: none; }
+  .bar .pair, .bar .preview, .bar .save { order: 2; }
+  .bar .pair { margin-left: auto; }
+}
+@media (min-width: 740px) and (max-width: 779px) and (max-height: 500px) {
+  .bar .preview { display: none; }
+  .bar .in-more-small { display: flex; }
+}
 
 .scroller {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 0 40vh;
+}
+/* Who the letter is for and the shape of the card, right above it. */
+.about {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(860px + 2 * var(--gutter));
+  margin: 12px auto 0;
+  padding: 0 max(var(--gutter), env(safe-area-inset-right)) 0 max(var(--gutter), env(safe-area-inset-left));
+}
+.about .for { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--ink-soft); }
+.about input { flex: 1; min-width: 0; width: 0; min-height: 44px; color: var(--ink); }
+.about input[aria-invalid] { border-color: #a3312b; }
+.about:has(input[aria-invalid]) + .hint { color: #a3312b; }
+.formats button { padding: 0 12px; }
+@media (max-width: 519px) {
+  .formats .lbl { display: none; }
+  .formats button { padding: 0; }
 }
 .hint { text-align: center; margin: 10px var(--gutter); color: var(--ink-soft); font-size: 0.9em; }
 .status { text-align: center; margin: 12px var(--gutter); }
@@ -199,7 +369,8 @@
   z-index: 2;
   white-space: nowrap;
 }
-.selbar button { background: transparent; color: #fff; border: 0; min-height: 34px; padding: 0 12px; font-size: 0.9em; }
+.selbar button { background: transparent; color: #fff; border: 0; padding: 0 12px; font-size: 0.9em; }
+@media (max-width: 519px) { .selbar button { padding: 0 9px; } }
 .selbar button:hover { background: rgba(255, 255, 255, 0.12); }
 .snap-line { position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid #e0473f; pointer-events: none; }
 .eraser-ring {
@@ -250,7 +421,6 @@
   border: 10px solid #111;
   overflow: hidden;
   background: #000;
-  transform-origin: top center;
 }
 .phone iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 

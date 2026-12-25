@@ -1,5 +1,5 @@
 /**
- * Personal settings. The defaults below are examples; put your real values in
+ * Personal settings. By default the write page starts with one empty letter; put your own values in
  * `src/site.local.ts` (copy `site.local.example.ts`). That file is gitignored,
  * so names never end up in the repository.
  */
@@ -9,7 +9,7 @@ export interface SiteConfig {
 }
 
 const defaults: SiteConfig = {
-  recipients: ['Anna', 'Ben', 'Clara'],
+  recipients: [],
 };
 
 const local = import.meta.glob<{ default: Partial<SiteConfig> }>('./site.local.ts', { eager: true });

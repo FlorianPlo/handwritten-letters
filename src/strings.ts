@@ -14,40 +14,63 @@ export const S = {
 
   home: {
     title: 'Handwritten letters',
-    lead: 'Write a letter by hand. Your friend opens a private link, turns the card over, and watches it write itself, stroke by stroke.',
-    write: 'Write a letter',
-    example: 'See an example',
   },
 
   list: {
     title: 'Letters',
     modeServer: 'Saving to the letters/ folder on the computer running the dev server.',
     modeBrowser: 'Saving in this browser only. Nothing is uploaded.',
-    newName: 'Another name',
-    add: 'Add',
+    modeLinks: 'Your letters stay in this browser. Creating a link uploads a locked copy that only the link can open.',
+    namePlaceholder: 'Who is it for? (optional)',
+    add: 'New letter',
+    unnamed: 'New letter',
     empty: 'empty',
-    draft: (n: number) => `Draft · ${n} ${n === 1 ? 'item' : 'items'}`,
+    draft: (n: number) => (n ? `Draft · ${n} ${n === 1 ? 'item' : 'items'}` : 'Draft'),
     saved: 'Saved',
     changed: 'Changed, not saved yet',
+    linkUntil: (date: string) => `Link works until ${date}`,
+    linkOver: 'The link has expired',
+    changedSinceSent: 'Changed since you sent it',
+    createLink: 'Create link',
     copy: 'Copy link',
     copied: 'Copied ✓',
     open: 'Open',
     download: 'Letter file',
     remove: 'Delete',
-    confirmRemove: (name: string) =>
-      `Delete the WHOLE letter to ${name}, front and back? Its link stops working.\n\nTo only redo the writing, open the letter and use Clear instead.`,
+    /** `online` also names what happens to the link; `null` = the letter has none. */
+    confirmRemove: (name: string, online: 'copy' | 'link' | null) =>
+      `Delete the WHOLE letter${name ? ` to ${name}` : ''}, front and back?${
+        online === 'copy' ? ' The online copy goes too, so its link stops working.' : online === 'link' ? ' Its link stops working.' : ''
+      }
+
+To only redo the writing, open the letter and use Clear instead.`,
+    removeOnlineFailed: 'The online copy could not be deleted, so the letter is still here too. Check your internet connection and try again.',
+    confirmRemoveHere: 'This browser is not allowed to delete the online copy, because the link was made in another one. Delete the letter here anyway? The link keeps working.',
     backup: 'Download backup',
     importBackup: 'Import backup',
-    imported: (n: number) => `Imported ${n} drafts.`,
+    imported: (drafts: number, letters: number) =>
+      `Imported ${drafts} ${drafts === 1 ? 'draft' : 'drafts'}${letters ? ` and ${letters} saved ${letters === 1 ? 'letter' : 'letters'}` : ''}.`,
+    importFailed: 'This file is not a backup from here.',
   },
 
   editor: {
-    back: '← Letters',
     front: 'Front',
     backSide: 'Back',
+    sideLabel: 'Side of the card',
+    toolLabel: 'Tool',
+    sizeLabel: 'Size',
+    colourLabel: 'Colour',
+    typeLabels: { pen: 'Pen type', text: 'Font', erase: 'What to erase' },
+    more: 'More',
+    formatLabel: 'Shape of the card',
+    formats: { portrait: 'Portrait', landscape: 'Landscape' },
+    confirmFormat: {
+      portrait: 'Change the card to portrait? Everything on the front moves together to fit the new page. Nothing is lost.',
+      landscape: 'Change the card to landscape? Everything on the front moves together, and gets smaller if it needs to. Nothing is lost.',
+    },
     tools: { pen: 'Pen', text: 'Text', erase: 'Eraser', move: 'Move' },
     eraseModes: { detail: 'Rub out', object: 'Whole item' },
-    eraseHint: 'Rub out removes parts of drawings and photos. Whole item removes everything you touch: a stroke, a text, a photo.',
+    eraseHint: 'Rub out removes parts. Whole item removes every stroke, text or photo you touch.',
     moveHint: 'Drag to move. Corners resize. On a touch screen you can also pinch.',
     textDone: 'Done',
     undo: 'Undo',
@@ -69,8 +92,10 @@ export const S = {
     textPlaceholder: 'Type here …',
     preview: 'Preview',
     save: 'Save',
+    send: 'Send',
     saving: 'Saving …',
-    namePlaceholder: 'Name',
+    nameLabel: 'For',
+    namePlaceholder: 'Who is it for?',
     savedLocal: 'Saved in this browser',
     savedBoth: 'Saved in this browser and on the computer',
     frontHint: 'Front: their name, a drawing, a photo …',
@@ -81,7 +106,7 @@ export const S = {
     saveFailed: 'Saving failed: ',
   },
 
-  preview: { close: 'Close' },
+  preview: { close: 'Close', turn: 'Turn phone' },
 
   saved: {
     title: (name: string) => `The letter to ${name} is saved`,
@@ -99,7 +124,7 @@ export const S = {
   letter: {
     loading: 'One moment …',
     notFound: 'This letter doesn’t exist.',
-    notFoundHint: 'Maybe the link got cut off? Paste the code from it here:',
+    notFoundHint: 'Maybe the link got cut off, or the letter was deleted. You can paste the code from the link here:',
     codeLabel: 'Code',
     codeSubmit: 'Open',
     landed: (name: string) => `Something landed for you, ${name}.`,

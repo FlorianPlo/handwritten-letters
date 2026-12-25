@@ -2,29 +2,41 @@ import '../base.css';
 import './write.css';
 import { slugify } from '../codes';
 import {
-  BACK_REPLAY, CANVAS_W, DEFAULT_INK, ERASER_SIZES, EXTEND_H, FONTS, GUIDES, INKS, MAX_H, PAGE_GUTTER, PAGE_H,
+  BACK_REPLAY, CANVAS_W, DEFAULT_INK, ERASER_SIZES, EXTEND_H, FONTS, GUIDES, INKS, MAX_H, PAGE_GUTTER,
   SHEET_MAX_W, TEXT_LINE, TEXT_SIZES,
 } from '../config';
 import { cryptoAvailable } from '../crypto';
+import { convertSurface, formatMovesFront, formatOf, FORMATS, pageH } from '../format';
 import { PENS, SIZES } from '../pens';
-import { isDarkBackground, mountBackground, presetById, presetMarkup, PRESETS } from '../presets';
-import { imageFor, preloadImages, setLiveImage, SurfaceCanvas, textBox } from '../render';
+import { isDarkBackground, mountBackground, presetById, presetMarkup, presetsFor } from '../presets';
+import { imageFor, itemBox, preloadImages, setLiveImage, SurfaceCanvas, textBox } from '../render';
 import { esc, h } from './dom';
 import { imageCanvas, itemHit, rubImage, rubStroke, rubText } from './erase';
+import { handleDeleteLink } from './delete-link';
+import { ICONS } from './icons';
+import { setupMenus } from './menu';
 import { showSaved } from './saved';
+import { fontSample, penSample, saveLabel, toolbarHtml } from './toolbar';
+import { allShares, importShares, isLive, LinkError, linksOn, shareFor, unpublish } from '../share';
 import { SITE } from '../site.config';
 import {
-  copyText, download, drafts, isEmptyDraft, letterFile, letterStore, letterUrl, normalizeDraft,
+  copyText, download, drafts, isEmptyDraft, letterFile, letterStore, letterUrl, normalizeDraft, putLetter,
   type Draft, type LetterStore,
 } from '../store';
 import { fmtDuration, S } from '../strings';
 import { buildTimeline } from '../timeline';
-import type { FontId, ImageItem, Item, LetterMeta, PenId, StrokeItem, Surface, SurfaceKind, TextItem } from '../types';
+import type { CardFormat, FontId, ImageItem, Item, Letter, LetterMeta, PenId, StrokeItem, Surface, SurfaceKind, TextItem } from '../types';
 
 const app = document.getElementById('app')!;
 let store: LetterStore;
 
-const emptySurface = (): Surface => ({ h: PAGE_H, items: [], preset: null, background: null });
+/** Too light to read on paper. */
+function isLightInk(c: string): boolean {
+  const n = parseInt(c.slice(1), 16);
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 190;
+}
+
+const emptySurface = (format: CardFormat = 'portrait'): Surface => ({ h: pageH(format), items: [], preset: null, background: null });
 
 let teardown: (() => void) | null = null;
 function clearView(): void {
@@ -54,14 +66,27 @@ async function readImage(file: File, maxSide: number): Promise<{ src: string; w:
 // ---------------------------------------------------------------- list
 
 interface Row {
+  /** Key of the draft. */
   slug: string;
+  /** Empty while the letter has no name yet. */
   name: string;
   draft?: Draft;
   saved?: LetterMeta;
 }
 
-async function showList(): Promise<void> {
-  clearView();
+/** The key letters without a name get: letter, letter-2, … */
+const UNNAMED = 'letter';
+const isUnnamedSlug = (slug: string) => /^letter(-\d+)?$/.test(slug);
+function freeSlug(taken: { has(slug: string): boolean }, base = UNNAMED): string {
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const slug = `${base.slice(0, 20).replace(/-+$/, '')}-${n}`;
+    if (!taken.has(slug)) return slug;
+  }
+}
+
+/** Every letter there is on this device (and on the computer, with the dev server). */
+async function allRows(): Promise<Map<string, Row>> {
   const local = await drafts.all();
   const mirrored = await store.listDrafts().catch(() => [] as Draft[]);
   const saved = await store.list().catch(() => [] as LetterMeta[]);
@@ -71,13 +96,39 @@ async function showList(): Promise<void> {
   for (const d of [...mirrored, ...local]) {
     const prev = rows.get(d.slug);
     if (prev?.draft && (isEmptyDraft(d) || (!isEmptyDraft(prev.draft) && prev.draft.updatedAt > d.updatedAt))) continue;
-    rows.set(d.slug, { ...prev, slug: d.slug, name: d.name || prev?.name || d.slug, draft: d });
+    rows.set(d.slug, { ...prev, slug: d.slug, name: d.name || prev?.name || (isUnnamedSlug(d.slug) ? '' : d.slug), draft: d });
   }
+  const loose: LetterMeta[] = [];
   for (const m of saved) {
-    const r = rows.get(m.slug);
-    if (r?.draft?.savedId && r.draft.savedId !== m.id) continue;
-    rows.set(m.slug, { ...r, slug: m.slug, name: r?.name ?? m.name, saved: m });
+    const r = [...rows.values()].find((x) => x.draft?.savedId === m.id) ?? rows.get(m.slug);
+    if (r?.saved || (r?.draft?.savedId && r.draft.savedId !== m.id)) loose.push(m);
+    else rows.set(r?.slug ?? m.slug, { ...r, slug: r?.slug ?? m.slug, name: r?.name || m.name, saved: m });
   }
+  // Saved letters whose key now belongs to another letter get their own entry instead of vanishing.
+  for (const m of loose) {
+    const slug = freeSlug(rows, m.slug);
+    rows.set(slug, { slug, name: m.name, saved: m });
+  }
+  return rows;
+}
+
+const showDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** Saved letters from a backup, with their old codes. With the dev server they are files on the computer, so nothing to do. */
+async function restoreLetters(list: unknown): Promise<number> {
+  if (store.mode !== 'browser' || !Array.isArray(list)) return 0;
+  let n = 0;
+  for (const l of list as Letter[])
+    if (typeof l?.id === 'string' && typeof l.slug === 'string' && typeof l.updatedAt === 'string' && l.front && l.back && (await putLetter(l))) n++;
+  return n;
+}
+
+async function showList(): Promise<void> {
+  clearView();
+  const rows = await allRows();
+  const links = linksOn();
+  // Nothing here yet: one empty letter to start with.
+  if (!rows.size) rows.set(UNNAMED, { slug: UNNAMED, name: '' });
 
   const el = h(`
     <div class="page list">
@@ -85,10 +136,10 @@ async function showList(): Promise<void> {
         <h1>${S.list.title}</h1>
         <a class="muted" href="../">${S.home.title}</a>
       </header>
-      <p class="muted mode">${store.mode === 'server' ? S.list.modeServer : S.list.modeBrowser}</p>
+      <p class="muted mode">${store.mode === 'server' ? S.list.modeServer : links ? S.list.modeLinks : S.list.modeBrowser}</p>
       <ul></ul>
       <form class="add">
-        <input type="text" placeholder="${S.list.newName}" required />
+        <input type="text" placeholder="${S.list.namePlaceholder}" aria-label="${S.list.namePlaceholder}" autocomplete="off" />
         <button>${S.list.add}</button>
       </form>
       <footer>
@@ -100,17 +151,30 @@ async function showList(): Promise<void> {
 
   for (const r of rows.values()) {
     const n = r.draft ? r.draft.front.items.length + r.draft.back.items.length : 0;
-    let status = S.list.empty;
-    if (r.saved) status = r.draft?.dirty ? S.list.changed : S.list.saved;
-    else if (n) status = S.list.draft(n);
+    const started = !!r.draft && !isEmptyDraft(r.draft);
+    const share = links && r.saved ? shareFor(r.saved.id) : null;
+    const live = isLive(share);
+    let status: string[] = [S.list.empty];
+    if (r.saved && links) {
+      const edited = !!r.draft?.dirty;
+      status = live ? [S.list.linkUntil(showDate(share.expiresAt))] : [edited ? S.list.changed : S.list.saved];
+      if (live && (edited || share.version !== r.saved.updatedAt)) status.push(S.list.changedSinceSent);
+      if (share && !live) status.push(S.list.linkOver);
+    } else if (r.saved) status = [r.draft?.dirty ? S.list.changed : S.list.saved];
+    else if (started) status = [S.list.draft(n)];
+    // Without a link service the plain link is all there is (the letter file goes online by hand).
+    const canCopy = !!r.saved && (live || !links);
+    const canRemove = r.saved || started || (r.draft && !SITE.recipients.some((name) => slugify(name) === r.slug));
     const li = h(`
-      <li class="${r.saved ? 'is-saved' : n ? 'is-draft' : ''}">
-        <button class="name" data-act="open">${esc(r.name)}</button>
-        <span class="status">${status}</span>
-        <span class="actions">
-          ${r.saved ? `<button data-act="copy">${S.list.copy}</button><a class="button" href="${letterUrl(r.saved.id)}" target="_blank" rel="noopener">${S.list.open}</a>` : ''}
-          ${r.saved && store.mode === 'browser' && cryptoAvailable() ? `<button data-act="file">${S.list.download}</button>` : ''}
-          ${r.saved || n ? `<button class="ghost" data-act="remove">${S.list.remove}</button>` : ''}
+      <li class="${r.saved ? 'is-saved' : started ? 'is-draft' : ''}">
+        <button class="name" data-act="open">${esc(r.name || S.list.unnamed)}</button>
+        <span class="status">${status.map((t) => `<span>${t}</span>`).join(' ')}</span>
+        <span class="actions${r.saved ? '' : ' solo'}">
+          ${canCopy ? `<button data-act="copy">${S.list.copy}</button>` : ''}
+          ${r.saved && links && !live ? `<button data-act="link">${S.list.createLink}</button>` : ''}
+          ${r.saved ? `<a class="button" href="${letterUrl(r.saved.id)}" target="_blank" rel="noopener">${S.list.open}</a>` : ''}
+          ${r.saved && !links && store.mode === 'browser' && cryptoAvailable() ? `<button data-act="file">${S.list.download}</button>` : ''}
+          ${canRemove ? `<button class="ghost" data-act="remove">${S.list.remove}</button>` : ''}
         </span>
       </li>`);
     li.addEventListener('click', async (e) => {
@@ -121,11 +185,33 @@ async function showList(): Promise<void> {
         if (await copyText(letterUrl(r.saved.id))) btn!.textContent = S.list.copied;
         else prompt('Link', letterUrl(r.saved.id));
       }
+      if (act === 'link' && r.saved) {
+        showSaved(store, r.name, r.saved.id);
+        // The dialog belongs to saved.ts; the list shows the new link once it's closed.
+        document.querySelector('body > dialog.saved')?.addEventListener('close', () => el.isConnected && void showList());
+      }
       if (act === 'file' && r.saved) {
         const f = await letterFile(await store.get(r.saved.id));
         download(f.name, f.content);
       }
-      if (act === 'remove' && confirm(S.list.confirmRemove(r.name))) {
+      if (act === 'remove') {
+        const nothingInIt = !r.saved && !started;
+        if (!nothingInIt && !confirm(S.list.confirmRemove(r.name, live ? 'copy' : r.saved && !links ? 'link' : null))) return;
+        btn!.disabled = true;
+        // The online copy goes first: once the letter is gone here, nobody could delete it any more.
+        if (r.saved && share) {
+          try {
+            await unpublish(r.saved.id);
+          } catch (err) {
+            // Made in another browser: this one will never be allowed to, so don't keep the letter hostage.
+            const never = err instanceof LinkError && err.kind === 'denied' && confirm(S.list.confirmRemoveHere);
+            if (live && !never) {
+              btn!.disabled = false;
+              if (!(err instanceof LinkError && err.kind === 'denied')) alert(S.list.removeOnlineFailed);
+              return;
+            }
+          }
+        }
         if (r.saved) await store.remove(r.saved.id);
         await store.removeDraft(r.slug).catch(() => {});
         await drafts.remove(r.slug);
@@ -138,19 +224,45 @@ async function showList(): Promise<void> {
   el.querySelector('form.add')!.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = (el.querySelector('form.add input') as HTMLInputElement).value.trim();
-    if (name) openEditor(slugify(name), name);
+    if (!name) {
+      // An untouched letter without a name is as good as a new one.
+      const blank = [...rows.values()].find((r) => !r.name && !r.saved && (!r.draft || (isEmptyDraft(r.draft) && !r.draft.savedId)));
+      openEditor(blank?.slug ?? freeSlug(rows), '');
+      return;
+    }
+    // A name that is already in the list opens that letter. Names without latin letters all share one key, so they have to match exactly.
+    const slug = slugify(name);
+    const same = [...rows.values()].find((r) => r.name === name) ?? (slug === UNNAMED ? undefined : rows.get(slug));
+    if (same) openEditor(same.slug, same.name || name, same.saved?.id);
+    else openEditor(freeSlug(rows, slug), name);
   });
   el.querySelector('[data-act="backup"]')!.addEventListener('click', async () => {
     const all = await drafts.all();
     const letters = await Promise.all((await store.list()).map((m) => store.get(m.id)));
-    download(`letters-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ drafts: all, letters }));
+    download(`letters-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ drafts: all, letters, shares: allShares() }));
   });
   el.querySelector('footer input[type="file"]')!.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
-    const data = JSON.parse(await file.text()) as { drafts?: Draft[] };
-    for (const d of data.drafts ?? []) await drafts.put(normalizeDraft(d));
-    alert(S.list.imported(data.drafts?.length ?? 0));
+    try {
+      const data = JSON.parse(await file.text()) as { drafts?: Draft[]; letters?: unknown; shares?: unknown };
+      if (!Array.isArray(data.drafts) && !Array.isArray(data.letters)) throw new Error('not a backup');
+      const list = data.drafts ?? [];
+      for (const d of list) {
+        // Two letters can have the same key ("letter" on another device). The one that is here keeps it.
+        const own = rows.get(d.slug);
+        const other = own && (own.draft ? !isEmptyDraft(own.draft) : !!own.saved) && own.name !== d.name && (!d.savedId || (own.draft?.savedId ?? own.saved?.id) !== d.savedId);
+        const slug = other ? freeSlug(rows, d.slug) : d.slug;
+        const draft = normalizeDraft({ ...d, slug });
+        rows.set(slug, { ...own, slug, name: d.name, draft });
+        await drafts.put(draft);
+      }
+      const letters = await restoreLetters(data.letters);
+      importShares(data.shares);
+      alert(S.list.imported(list.length, letters));
+    } catch {
+      alert(S.list.importFailed);
+    }
     showList();
   });
   app.append(el);
@@ -165,7 +277,7 @@ async function openEditor(slug: string, name: string, savedId?: string): Promise
   if (!draft && savedId) {
     try {
       const l = await store.get(savedId);
-      draft = { slug, name: l.name, front: l.front, back: l.back, photo: l.photo, savedId: l.id, dirty: false, updatedAt: Date.now() };
+      draft = { slug, name: l.name, format: l.format, front: l.front, back: l.back, photo: l.photo, savedId: l.id, dirty: false, updatedAt: Date.now() };
     } catch {
       /* start empty */
     }
@@ -211,71 +323,22 @@ function showEditor(draft: Draft): void {
   let textSize: number = pick(saved.textSize, (x) => typeof x === 'number' && x > 0, TEXT_SIZES[1].size);
   let eraseMode = pick<EraseMode>(saved.eraseMode, (x) => x === 'detail' || x === 'object', 'detail');
   let eraseR: number = pick(saved.eraseR, (x) => ERASER_SIZES.some((s) => s.r === x), ERASER_SIZES[1].r);
-  let fingerDraws = localStorage.getItem('hl-finger') === '1';
+  // Phones have no pencil, so there the finger draws until someone turns it off.
+  const onPhone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+  let fingerDraws = (localStorage.getItem('hl-finger') ?? (onPhone ? '1' : '0')) === '1';
   let selected: number | null = null;
-  let showDesigns = false;
-
-  const thumb = (id: string) =>
-    `<button data-preset="${id}" class="thumb"><span>${presetMarkup(id, false)}</span>${S.presets[id]}</button>`;
-  const groups = ['winter', 'birthday', 'simple'] as const;
 
   const el = h(`
     <div class="editor">
-      <header class="bar">
-        <div class="row">
-          <button class="ghost" data-act="back">${S.editor.back}</button>
-          <input type="text" class="name" placeholder="${S.editor.namePlaceholder}" value="${esc(draft.name)}" />
-          <div class="seg sides">
-            <button data-side="front">${S.editor.front}</button>
-            <button data-side="back">${S.editor.backSide}</button>
-          </div>
-          <span class="spacer"></span>
-          <button data-act="preview">${S.editor.preview}</button>
-          <button class="primary" data-act="save">${S.editor.save}</button>
-        </div>
-        <div class="row tools">
-          <div class="seg">
-            ${(['pen', 'text', 'erase', 'move'] as Tool[]).map((t) => `<button data-tool="${t}">${S.editor.tools[t]}</button>`).join('')}
-          </div>
-          <div class="group" data-for="pen">
-            <div class="seg">${(Object.keys(PENS) as PenId[]).map((id) => `<button data-pen="${id}">${S.pens[id]}</button>`).join('')}</div>
-            <div class="seg">${SIZES.map((s) => `<button data-size="${s.mul}">${s.label}</button>`).join('')}</div>
-          </div>
-          <div class="group" data-for="text">
-            <select class="font">${(Object.keys(FONTS) as FontId[]).map((f) => `<option value="${f}">${S.fonts[f]}</option>`).join('')}</select>
-            <div class="seg">${TEXT_SIZES.map((s) => `<button data-tsize="${s.size}">${s.label}</button>`).join('')}</div>
-            <button class="primary" data-act="text-done">${S.editor.textDone}</button>
-          </div>
-          <div class="group" data-for="erase">
-            <div class="seg">${(['detail', 'object'] as EraseMode[]).map((m) => `<button data-emode="${m}">${S.editor.eraseModes[m]}</button>`).join('')}</div>
-            <div class="seg">${ERASER_SIZES.map((s) => `<button data-esize="${s.r}">${s.label}</button>`).join('')}</div>
-          </div>
-          <div class="inks">
-            ${INKS.map((i) => `<button data-ink="${i.color}" title="${S.inks[i.id]}" aria-label="${S.inks[i.id]}" style="--c:${i.color}"></button>`).join('')}
-            <label class="custom" title="${S.inks.custom}"><input type="color" value="#1b2a4a" aria-label="${S.inks.custom}" /></label>
-          </div>
-          <button data-act="image">${S.editor.image}</button>
-          <button data-act="designs" data-only="front">${S.editor.design}</button>
-          <button data-act="shrink" data-only="back">${S.editor.shrink}</button>
-          <button data-act="extend" data-only="back">${S.editor.extend}</button>
-          <button data-act="photo" data-only="back">${S.editor.endPhoto}</button>
-          <div class="seg">
-            <button data-act="undo" title="⌘Z">${S.editor.undo}</button>
-            <button data-act="redo" title="⇧⌘Z">${S.editor.redo}</button>
-          </div>
-          <button class="ghost" data-act="clear">${S.editor.clear}</button>
-          <label class="toggle"><input type="checkbox" class="finger" /> ${S.editor.fingerDraws}</label>
-        </div>
-        <div class="designs" hidden>
-          <div class="dgroup"><p>&nbsp;</p><div>
-            <button data-act="bg-photo" class="thumb photo"><span></span>${S.editor.bgPhoto}</button>
-            <button data-preset="" class="thumb plain"><span></span>${S.presets.plain}</button>
-          </div></div>
-          ${groups.map((g) => `<div class="dgroup"><p>${S.presetGroups[g]}</p><div>${PRESETS.filter((p) => p.group === g).map((p) => thumb(p.id)).join('')}</div></div>`).join('')}
-        </div>
-      </header>
+      ${toolbarHtml()}
       <main class="scroller">
-        <p class="hint"></p>
+        <div class="about">
+          <label class="for"><span>${S.editor.nameLabel}</span><input type="text" class="name" placeholder="${S.editor.namePlaceholder}" value="${esc(draft.name)}" autocomplete="off" /></label>
+          <div class="seg formats" role="group" aria-label="${S.editor.formatLabel}">
+            ${FORMATS.map((f) => `<button data-format="${f}" title="${S.editor.formats[f]}" aria-label="${S.editor.formats[f]}">${ICONS[f]}<span class="lbl">${S.editor.formats[f]}</span></button>`).join('')}
+          </div>
+        </div>
+        <p class="hint" aria-live="polite"></p>
         <div class="sheet">
           <div class="preset-layer"></div>
           <div class="guides"></div>
@@ -317,6 +380,7 @@ function showEditor(draft: Draft): void {
   const sc = new SurfaceCanvas(canvas);
   const surface = () => draft[side];
   const items = () => surface().items;
+  const format = () => formatOf(draft);
 
   // ---- persistence
   let saveTimer = 0;
@@ -374,7 +438,27 @@ function showEditor(draft: Draft): void {
   };
   let lastKey = '';
   let lastKeyAt = 0;
+  /**
+   * The whole card before a change of format, with its undo history. After the change both sides start a new
+   * history, so an old step can never bring back a page of the wrong height. Undo goes back through the
+   * change itself once nothing else is left to undo.
+   */
+  interface FormatStep {
+    format: CardFormat;
+    front: Surface;
+    back: Surface;
+    undo: Record<SurfaceKind, Snapshot[]>;
+    before: FormatStep | null;
+  }
+  let formatUndo: FormatStep | null = null;
+  let formatRedo: FormatStep | null = null;
+  const canUndoFormat = () => !!formatUndo && !hist.front.undo.length && !hist.back.undo.length;
+  const canRedoFormat = () => !!formatRedo && !hist.front.redo.length && !hist.back.redo.length;
+  const formatStep = (): FormatStep => ({
+    format: format(), front: draft.front, back: draft.back, undo: { front: hist.front.undo, back: hist.back.undo }, before: formatUndo,
+  });
   const pushUndo = (s: Snapshot) => {
+    formatRedo = null;
     const hh = hist[side];
     hh.undo.push(s);
     if (hh.undo.length > 100) hh.undo.shift();
@@ -405,12 +489,60 @@ function showEditor(draft: Draft): void {
     layout();
     changed();
   };
+  const showFormat = () => {
+    selected = null;
+    lastKey = '';
+    mountBg();
+    resetClock();
+    layout();
+    changed();
+  };
+  const applyStep = (st: FormatStep) => {
+    draft.format = st.format;
+    draft.front = st.front;
+    draft.back = st.back;
+    hist.front = { undo: st.undo.front, redo: [] };
+    hist.back = { undo: st.undo.back, redo: [] };
+    formatUndo = st.before;
+    showFormat();
+  };
+  const undoFormat = () => {
+    const now = formatStep();
+    applyStep(formatUndo!);
+    formatRedo = now;
+  };
+  const redoFormat = () => {
+    const next = formatRedo!;
+    formatRedo = null;
+    applyStep(next);
+  };
+  const setFormat = (to: CardFormat) => {
+    commitText();
+    if (gesture || to === format()) return;
+    // Straight back to where we came from: exactly as it was.
+    if (canUndoFormat() && formatUndo!.format === to) return undoFormat();
+    if (canRedoFormat() && formatRedo!.format === to) return redoFormat();
+    if (formatMovesFront(draft.front, to) && !confirm(S.editor.confirmFormat[to])) return;
+    const before = formatStep();
+    // Copies, because items are moved and resized in place and the old card has to stay untouched.
+    const convert = (kind: SurfaceKind): Surface => {
+      const s = convertSurface(draft[kind], kind, to, itemBox);
+      return { ...s, items: s.items.map((i) => ({ ...i })) };
+    };
+    const front = convert('front');
+    const back = convert('back');
+    applyStep({ format: to, front, back, undo: { front: [], back: [] }, before });
+    formatRedo = null;
+  };
   const undo = () => {
     commitText();
     if (gesture) return;
     const hh = hist[side];
     const s = hh.undo.pop();
-    if (!s) return;
+    if (!s) {
+      if (canUndoFormat()) undoFormat();
+      return;
+    }
     hh.redo.push(snap());
     restore(s);
     lastKey = '';
@@ -420,7 +552,10 @@ function showEditor(draft: Draft): void {
     if (gesture) return;
     const hh = hist[side];
     const s = hh.redo.pop();
-    if (!s) return;
+    if (!s) {
+      if (canRedoFormat()) redoFormat();
+      return;
+    }
     hh.undo.push(snap());
     restore(s);
     lastKey = '';
@@ -454,7 +589,7 @@ function showEditor(draft: Draft): void {
     sheet.style.setProperty('--line', `${GUIDES.line * k}px`);
     sheet.style.setProperty('--mx', `${GUIDES.marginX * k}px`);
     sheet.style.setProperty('--top', `${(GUIDES.top - GUIDES.line) * k}px`);
-    sheet.style.setProperty('--page', `${PAGE_H * k}px`);
+    sheet.style.setProperty('--page', `${pageH(format()) * k}px`);
     if (editing) placeTextarea();
     updateSelection();
   };
@@ -462,44 +597,113 @@ function showEditor(draft: Draft): void {
     sc.bakeAll(items());
     sc.frame();
   };
-  const mountBg = () => mountBackground(presetLayer, side === 'front' ? draft.front : { preset: null, background: null });
+  const mountBg = () => mountBackground(presetLayer, side === 'front' ? draft.front : { preset: null, background: null }, true, format());
 
+  /** The menu buttons show what is chosen, as a small sample and (where there's room) in words. */
+  const syncOpeners = () => {
+    const opener = (id: string, html: string, label: string) => {
+      const b = $(`.pick[data-menu="${id}"]`);
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      const now = b.querySelector('.now')!;
+      if (now.innerHTML !== html) now.innerHTML = html;
+    };
+    const word = (s: string) => `<span class="lbl">${s}</span>`;
+    opener('tool', ICONS[tool], `${S.editor.toolLabel}: ${S.editor.tools[tool]}`);
+    if (tool !== 'move') {
+      const type = tool === 'pen' ? S.pens[pen] : tool === 'text' ? S.fonts[font] : S.editor.eraseModes[eraseMode];
+      const sample = tool === 'pen' ? penSample(pen) : tool === 'text' ? fontSample(font) : ICONS[eraseMode];
+      opener('type', `${sample}${word(type)}`, `${S.editor.typeLabels[tool]}: ${type}`);
+      $('[data-panel="type"]').setAttribute('aria-label', S.editor.typeLabels[tool]);
+      const size =
+        tool === 'pen' ? SIZES.find((x) => x.mul === sizeMul)
+          : tool === 'text' ? TEXT_SIZES.find((x) => x.size === textSize)
+            : ERASER_SIZES.find((x) => x.r === eraseR);
+      // A text that was pinched to its own size matches none of the four.
+      const label = size?.label ?? String(textSize);
+      opener('size', `<span>${label}</span>`, `${S.editor.sizeLabel}: ${label}`);
+    }
+    const colour = $('.pick.colour');
+    colour.style.setProperty('--c', color);
+    const name = S.inks[INKS.find((i) => i.color === color)?.id ?? 'custom'];
+    colour.setAttribute('aria-label', `${S.editor.colourLabel}: ${name}`);
+    colour.title = `${S.editor.colourLabel}: ${name}`;
+  };
+
+  // ---- card designs: built when first opened, because there are many and each one is a drawing
+  const designs = $('.designs');
+  let designsFor: CardFormat | null = null;
   let bgShown: string | null | undefined;
+  const buildDesigns = () => {
+    if (designsFor === format()) return;
+    designsFor = format();
+    bgShown = undefined;
+    const groups = new Map<string, string[]>();
+    for (const p of presetsFor(format())) groups.set(p.group, [...(groups.get(p.group) ?? []), p.id]);
+    designs.dataset.format = format();
+    designs.innerHTML = `
+      <button data-act="bg-photo" class="thumb photo"><span></span>${S.editor.bgPhoto}</button>
+      <button data-preset="" class="thumb plain"><span></span>${S.presets.plain}</button>
+      ${[...groups]
+        .map(
+          ([g, ids]) =>
+            `<p>${S.presetGroups[g] ?? g}</p>${ids.map((id) => `<button data-preset="${id}" class="thumb"><span>${presetMarkup(id, false, format())}</span>${S.presets[id] ?? id}</button>`).join('')}`,
+        )
+        .join('')}`;
+  };
+  const syncDesigns = () => {
+    if (!designsFor) return;
+    const front = draft.front;
+    designs.querySelectorAll<HTMLElement>('.thumb').forEach((b) => {
+      const is = b.dataset.act ? !!front.background : !front.background && (b.dataset.preset || null) === (front.preset ?? null);
+      b.classList.toggle('on', is);
+      b.setAttribute('aria-pressed', String(is));
+    });
+    if (bgShown !== front.background) {
+      bgShown = front.background;
+      designs.querySelector('.thumb.photo span')!.innerHTML = front.background ? `<img src="${front.background}" alt="" />` : '<i>+</i>';
+    }
+  };
+
   const syncUi = () => {
     localStorage.setItem('hl-tools', JSON.stringify({ tool, pen, sizeMul, color, font, textSize, eraseMode, eraseR }));
+    const all = (sel: string, fn: (b: HTMLElement) => void) => el.querySelectorAll<HTMLElement>(sel).forEach(fn);
     const mark = (sel: string, on: (b: HTMLElement) => boolean) =>
-      el.querySelectorAll<HTMLElement>(sel).forEach((b) => b.classList.toggle('on', on(b)));
+      all(sel, (b) => {
+        const is = on(b);
+        b.classList.toggle('on', is);
+        b.setAttribute(b.role?.startsWith('menuitem') ? 'aria-checked' : 'aria-pressed', String(is));
+      });
+    const disable = (act: string, off: boolean) => all(`[data-act="${act}"]`, (b) => ((b as HTMLButtonElement).disabled = off));
     const front = draft.front;
     mark('[data-side]', (b) => b.dataset.side === side);
+    mark('[data-format]', (b) => b.dataset.format === format());
     mark('[data-tool]', (b) => b.dataset.tool === tool);
     mark('[data-pen]', (b) => b.dataset.pen === pen);
+    mark('[data-font]', (b) => b.dataset.font === font);
     mark('[data-size]', (b) => Number(b.dataset.size) === sizeMul);
     mark('[data-tsize]', (b) => Number(b.dataset.tsize) === textSize);
     mark('[data-emode]', (b) => b.dataset.emode === eraseMode);
     mark('[data-esize]', (b) => Number(b.dataset.esize) === eraseR);
     mark('[data-ink]', (b) => b.dataset.ink === color);
-    mark('[data-preset]', (b) => !front.background && (b.dataset.preset || null) === (front.preset ?? null));
-    mark('[data-act="bg-photo"]', () => !!front.background);
-    if (bgShown !== front.background) {
-      bgShown = front.background;
-      $('.thumb.photo span').innerHTML = front.background ? `<img src="${front.background}" alt="" />` : '<i>+</i>';
-    }
-    $('.inks .custom').classList.toggle('on', !INKS.some((i) => i.color === color));
-    $<HTMLInputElement>('.inks input[type="color"]').value = color;
-    $<HTMLSelectElement>('select.font').value = font;
-    el.querySelectorAll<HTMLElement>('[data-for]').forEach((g) => (g.hidden = g.dataset.for !== tool));
-    el.querySelectorAll<HTMLElement>('[data-only]').forEach((b) => (b.hidden = b.dataset.only !== side));
-    $('.inks').hidden = tool === 'erase';
-    $('[data-act="text-done"]').hidden = !editing;
-    $('.designs').hidden = !(showDesigns && side === 'front');
-    $<HTMLButtonElement>('[data-act="designs"]').classList.toggle('on', showDesigns);
-    $<HTMLButtonElement>('[data-act="extend"]').disabled = surface().h >= MAX_H;
-    $<HTMLButtonElement>('[data-act="shrink"]').disabled = !canShrink();
-    $<HTMLButtonElement>('[data-act="undo"]').disabled = !hist[side].undo.length && !editing;
-    $<HTMLButtonElement>('[data-act="redo"]').disabled = !hist[side].redo.length;
-    $<HTMLButtonElement>('[data-act="clear"]').disabled = !items().length;
-    $('[data-act="photo"]').textContent = draft.photo ? S.editor.endPhotoSet : S.editor.endPhoto;
-    $<HTMLInputElement>('input.finger').checked = fingerDraws;
+    mark('[data-act="finger"]', () => fingerDraws);
+    all('[data-for]', (g) => (g.hidden = !g.dataset.for!.split(' ').includes(tool)));
+    all('[data-only]', (b) => (b.hidden = b.dataset.only !== side));
+    syncOpeners();
+    syncDesigns();
+    const ownColour = !INKS.some((i) => i.color === color);
+    $('.inks .custom').classList.toggle('on', ownColour);
+    $('.inks .custom').style.setProperty('--c', ownColour ? color : '');
+    const picker = $<HTMLInputElement>('.inks input[type="color"]');
+    if (picker.value !== color) picker.value = color;
+    el.classList.toggle('is-typing', !!editing);
+    disable('extend', surface().h >= MAX_H);
+    disable('shrink', !canShrink());
+    disable('undo', !hist[side].undo.length && !editing && !canUndoFormat());
+    disable('redo', !hist[side].redo.length && !canRedoFormat());
+    disable('clear', !items().length);
+    all('[data-act="photo"]', (b) => (b.textContent = draft.photo ? S.editor.endPhotoSet : S.editor.endPhoto));
+    nameInput.removeAttribute('aria-invalid');
     sheet.dataset.side = side;
     sheet.dataset.tool = tool;
     sheet.dataset.dark = String(side === 'front' && (!!front.background || isDarkBackground(front)));
@@ -514,15 +718,25 @@ function showEditor(draft: Draft): void {
   const canShrink = () => {
     const s = surface();
     const newH = s.h - EXTEND_H;
-    if (newH < PAGE_H) return false;
+    if (newH < pageH(format())) return false;
     return s.items.every((it) =>
       it.kind === 'stroke' ? it.points.every((p) => p[1] < newH) : it.kind === 'text' ? textBox(it).y < newH : it.y + it.h < newH,
     );
   };
 
+  let frontInk: string | null = null;
   const setSide = (s: SurfaceKind) => {
+    menus.close();
     commitText();
     selected = null;
+    // Light ink is for dark fronts and can't be read on the paper of the back.
+    if (s === 'back' && side === 'front' && isLightInk(color)) {
+      frontInk = color;
+      color = DEFAULT_INK;
+    } else if (s === 'front' && side === 'back' && frontInk) {
+      if (color === DEFAULT_INK) color = frontInk;
+      frontInk = null;
+    }
     side = s;
     mountBg();
     resetClock();
@@ -772,11 +986,11 @@ function showEditor(draft: Draft): void {
     syncUi();
   }
   /** Change font, size or colour of the text being typed, or the selected text. */
-  const styleText = (patch: Partial<Pick<TextItem, 'font' | 'size' | 'color'>>, key: string) => {
+  const styleText = (patch: Partial<Pick<TextItem, 'font' | 'size' | 'color'>>, key: string, refocus = true) => {
     if (editing) {
       Object.assign(editing.item, patch);
       placeTextarea();
-      editing.ta.focus({ preventScroll: true });
+      if (refocus) editing.ta.focus({ preventScroll: true });
       return;
     }
     const it = selected !== null ? items()[selected] : undefined;
@@ -826,8 +1040,10 @@ function showEditor(draft: Draft): void {
     (selbar.querySelector('[data-act="edit-text"]') as HTMLElement).hidden = it.kind !== 'text';
     (selbar.querySelector('[data-act="to-back"]') as HTMLElement).hidden = selected === 0;
     (selbar.querySelector('[data-act="as-background"]') as HTMLElement).hidden = !(it.kind === 'image' && side === 'front');
-    const above = b.y * k - 52;
-    selbar.style.left = `${Math.max(8, Math.min(b.x * k + (b.w * k) / 2, sheet.clientWidth - 8))}px`;
+    const above = b.y * k - 62;
+    // Centred on the item, but never beyond the card's edges.
+    const half = Math.min(selbar.offsetWidth, sheet.clientWidth) / 2;
+    selbar.style.left = `${Math.max(half, Math.min(b.x * k + (b.w * k) / 2, sheet.clientWidth - half))}px`;
     selbar.style.top = `${above >= 4 ? above : (b.y + b.h) * k + 16}px`;
   }
 
@@ -1138,9 +1354,21 @@ function showEditor(draft: Draft): void {
   }
 
   // ---- toolbar
-  // While typing, toolbar buttons must not take the focus away (that would close the keyboard).
-  el.querySelector('.bar')!.addEventListener('mousedown', (e) => {
-    if (editing && (e.target as HTMLElement).closest('button')) e.preventDefault();
+  // While typing, the toolbar and its menus must not take the focus away (that would close the keyboard).
+  const bar = $('.bar');
+  bar.addEventListener('mousedown', (e) => {
+    if (editing && !(e.target as HTMLElement).closest('label')) e.preventDefault();
+  });
+  const menus = setupMenus(el, bar, {
+    open(id) {
+      if (id === 'designs') {
+        buildDesigns();
+        syncDesigns();
+      }
+      if (id === 'size' && tool === 'pen')
+        el.querySelectorAll<HTMLElement>('[data-size]').forEach((b) => (b.querySelector('.sample')!.innerHTML = penSample(pen, Number(b.dataset.size))));
+    },
+    close: () => editing?.ta.focus({ preventScroll: true }),
   });
   el.addEventListener('click', async (e) => {
     const btn = (e.target as HTMLElement).closest('button');
@@ -1148,6 +1376,11 @@ function showEditor(draft: Draft): void {
     if (btn.dataset.side) return setSide(btn.dataset.side as SurfaceKind);
     if (btn.dataset.tool) setTool(btn.dataset.tool as Tool);
     if (btn.dataset.pen) pen = btn.dataset.pen as PenId;
+    if (btn.dataset.format) setFormat(btn.dataset.format as CardFormat);
+    if (btn.dataset.font) {
+      font = btn.dataset.font as FontId;
+      styleText({ font }, 'font');
+    }
     if (btn.dataset.size) sizeMul = Number(btn.dataset.size);
     if (btn.dataset.tsize) {
       textSize = Number(btn.dataset.tsize);
@@ -1243,8 +1476,9 @@ function showEditor(draft: Draft): void {
           changed();
         }
         break;
-      case 'designs':
-        showDesigns = !showDesigns;
+      case 'finger':
+        fingerDraws = !fingerDraws;
+        localStorage.setItem('hl-finger', fingerDraws ? '1' : '0');
         break;
       case 'bg-photo':
         $<HTMLInputElement>('.pick-bg').click();
@@ -1265,7 +1499,8 @@ function showEditor(draft: Draft): void {
         break;
       case 'save':
         commitText();
-        await save(btn);
+        // Without a name the message has to stay, so no refresh of the hint.
+        if (!(await save(btn))) return;
         break;
     }
     syncUi();
@@ -1280,22 +1515,17 @@ function showEditor(draft: Draft): void {
     changed();
     syncUi();
   }
-  function setColor(c: string): void {
+  function setColor(c: string, refocus = true): void {
     color = c;
-    styleText({ color: c }, 'color');
+    styleText({ color: c }, 'color', refocus);
   }
-  $<HTMLInputElement>('.inks input[type="color"]').addEventListener('input', (e) => {
-    setColor((e.target as HTMLInputElement).value);
+  const picker = $<HTMLInputElement>('.inks input[type="color"]');
+  picker.addEventListener('input', () => {
+    // Not back to the text yet: moving the focus would close the system's colour picker.
+    setColor(picker.value, false);
     syncUi();
   });
-  $<HTMLSelectElement>('select.font').addEventListener('change', (e) => {
-    font = (e.target as HTMLSelectElement).value as FontId;
-    styleText({ font }, 'font');
-  });
-  $<HTMLInputElement>('input.finger').addEventListener('change', (e) => {
-    fingerDraws = (e.target as HTMLInputElement).checked;
-    localStorage.setItem('hl-finger', fingerDraws ? '1' : '0');
-  });
+  picker.addEventListener('change', () => editing?.ta.focus({ preventScroll: true }));
   const pickFile = (sel: string, fn: (file: File) => Promise<void>) =>
     $<HTMLInputElement>(sel).addEventListener('change', async (e) => {
       const input = e.target as HTMLInputElement;
@@ -1307,8 +1537,10 @@ function showEditor(draft: Draft): void {
   pickFile('.pick-image', async (file) => {
     commitText();
     const img = await readImage(file, 1400);
-    const w = Math.min(600, CANVAS_W - 2 * GUIDES.marginX);
-    const hgt = (w * img.h) / img.w;
+    // Fits on the page in both directions: a landscape front is only half as high.
+    const s = Math.min(600 / img.w, (pageH(format()) - 80) / img.h);
+    const w = img.w * s;
+    const hgt = img.h * s;
     const viewMid = (scroller.getBoundingClientRect().top + scroller.clientHeight / 2 - sheet.getBoundingClientRect().top) / k;
     const item: ImageItem = {
       kind: 'image', src: img.src, w, h: hgt, x: (CANVAS_W - w) / 2,
@@ -1337,6 +1569,7 @@ function showEditor(draft: Draft): void {
   nameInput.addEventListener('input', () => {
     draft.name = nameInput.value;
     changed();
+    if (nameInput.hasAttribute('aria-invalid')) syncUi();
   });
 
   // ---- keyboard (laptop)
@@ -1384,14 +1617,19 @@ function showEditor(draft: Draft): void {
   const save = async (btn: HTMLButtonElement) => {
     const name = nameInput.value.trim();
     if (!name) {
-      alert(S.editor.needName);
+      scroller.scrollTop = 0;
+      hintEl.textContent = S.editor.needName;
+      nameInput.setAttribute('aria-invalid', 'true');
       nameInput.focus();
-      return;
+      return false;
     }
     draft.name = name;
-    const input = { name, slug: draft.slug, w: CANVAS_W, front: draft.front, back: draft.back, photo: draft.photo };
+    const input = { name, slug: draft.slug, w: CANVAS_W, format: format(), front: draft.front, back: draft.back, photo: draft.photo };
     btn.disabled = true;
-    btn.textContent = S.editor.saving;
+    // Same width while saving, so nothing jumps and it never outgrows a small screen.
+    btn.style.width = `${btn.offsetWidth}px`;
+    btn.textContent = '…';
+    btn.setAttribute('aria-label', S.editor.saving);
     try {
       let letter;
       try {
@@ -1409,8 +1647,11 @@ function showEditor(draft: Draft): void {
       alert(S.editor.saveFailed + String(err));
     } finally {
       btn.disabled = false;
-      btn.textContent = S.editor.save;
+      btn.style.width = '';
+      btn.textContent = saveLabel();
+      btn.removeAttribute('aria-label');
     }
+    return true;
   };
 
   const onResize = () => layout();
@@ -1421,6 +1662,7 @@ function showEditor(draft: Draft): void {
   window.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', onHide);
   teardown = () => {
+    menus.destroy();
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onHide);
@@ -1436,29 +1678,52 @@ function showEditor(draft: Draft): void {
 // ---------------------------------------------------------------- preview: the real recipient page in a phone frame
 
 function openPreview(draft: Draft): void {
+  let sideways = formatOf(draft) === 'landscape';
   const ov = h(`
-    <div class="overlay">
-      <div class="phone"><iframe title="Preview" src="${letterUrl(`draft:${draft.slug}`)}"></iframe></div>
-      <button class="primary close">${S.preview.close}</button>
+    <div class="overlay preview" role="dialog" aria-modal="true" aria-label="${S.editor.preview}">
+      <div class="phone"><iframe title="${S.editor.preview}" src="${letterUrl(`draft:${draft.slug}`)}"></iframe></div>
+      <div class="row">
+        <button data-act="turn">${ICONS.turn}${S.preview.turn}</button>
+        <button class="primary" data-act="close">${S.preview.close}</button>
+      </div>
     </div>`);
   document.body.append(ov);
   const phone = ov.querySelector('.phone') as HTMLElement;
   const fit = () => {
-    const s = Math.min(1, (innerHeight - 110) / 844, (innerWidth - 2 * PAGE_GUTTER) / 390);
-    phone.style.transform = `scale(${s})`;
-    phone.style.marginBottom = `${-844 * (1 - s)}px`;
+    const [w, ht] = sideways ? [844, 390] : [390, 844];
+    const s = Math.min(1, (innerHeight - 100) / ht, (innerWidth - 2 * PAGE_GUTTER) / w);
+    // The scaled phone keeps its full-size box, so negative margins take the rest away.
+    Object.assign(phone.style, {
+      width: `${w}px`, height: `${ht}px`, transform: `scale(${s})`,
+      margin: `${(-ht * (1 - s)) / 2}px ${(-w * (1 - s)) / 2}px`,
+    });
   };
   fit();
-  window.addEventListener('resize', fit);
-  ov.querySelector('.close')!.addEventListener('click', () => {
+  const close = () => {
     window.removeEventListener('resize', fit);
+    document.removeEventListener('keydown', onKey, true);
     ov.remove();
+  };
+  // Capturing, so no key reaches the editor behind the preview.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close();
+    if (e.key !== 'Tab') e.stopPropagation();
+  };
+  window.addEventListener('resize', fit);
+  document.addEventListener('keydown', onKey, true);
+  const closeBtn = ov.querySelector<HTMLElement>('[data-act="close"]')!;
+  closeBtn.addEventListener('click', close);
+  ov.querySelector('[data-act="turn"]')!.addEventListener('click', () => {
+    sideways = !sideways;
+    fit();
   });
+  closeBtn.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- boot
 
 void (async () => {
+  await handleDeleteLink();
   store = await letterStore();
   showList();
 })();
