@@ -19,7 +19,10 @@ export interface Preset {
   group: PresetGroup;
   ink: string;
   dark: boolean;
-  svg: (animated: boolean) => string;
+  /** `h` is the card height: 1414 for portrait, 707 for landscape. */
+  svg: (animated: boolean, h: number) => string;
+  /** Landscape: which part of the portrait drawing to show (its top edge). Without it, `svg` draws for `h` itself. */
+  cropY?: number;
 }
 
 /** Small deterministic random generator, so designs look the same everywhere. */
@@ -34,8 +37,8 @@ function rng(seed: number): () => number {
 const W = 1000;
 const H = 1414;
 const f = (n: number) => n.toFixed(1);
-const wrap = (body: string, defs = '') =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
+const wrap = (body: string, defs = '', h = H) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${h}" preserveAspectRatio="xMidYMid slice">${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
 
 // ---------------------------------------------------------------- building blocks
 
@@ -162,6 +165,7 @@ export const PRESETS: Preset[] = [
     group: 'winter',
     ink: '#fdf6e3',
     dark: true,
+    cropY: 640,
     svg: (animated) => {
       const r = rng(7);
       let stars = '';
@@ -205,6 +209,7 @@ export const PRESETS: Preset[] = [
     group: 'winter',
     ink: '#1b2a4a',
     dark: false,
+    cropY: 650,
     svg: (animated) =>
       wrap(
         `<rect width="${W}" height="${H}" fill="url(#pines-sky)"/>
@@ -225,6 +230,7 @@ export const PRESETS: Preset[] = [
     group: 'winter',
     ink: '#1b2a4a',
     dark: false,
+    cropY: 0,
     svg: (animated) => {
       const bauble = (t: number, len: number, r: number, color: string, stripe: string, dur: number) => {
         const [x, y0] = onCurve(-40, 70, W + 40, 50, 60, t);
@@ -257,12 +263,13 @@ export const PRESETS: Preset[] = [
     group: 'winter',
     ink: '#e7c873',
     dark: true,
-    svg: (animated) => {
+    svg: (animated, H) => {
       const corner = (x: number, y: number, sx: number, sy: number) =>
         `<g transform="translate(${x} ${y}) scale(${sx} ${sy})" fill="none" stroke="#c9a24a" stroke-width="3">
           <path d="M0 110 Q0 0 110 0"/><path d="M20 110 Q20 20 110 20"/><path d="M38 38 q 30 -6 44 18 q -24 -2 -44 -18z" fill="#c9a24a" stroke="none"/><circle cx="34" cy="34" r="6" fill="#c9a24a"/>
         </g>`;
-      const holly = `<g transform="translate(500 250)">
+      const wide = H < W;
+      const holly = `<g transform="translate(500 ${wide ? 150 : 250})">
           <path d="M-8 0 C -60 -40 -110 -10 -130 -40 C -118 -10 -140 10 -120 30 C -90 14 -60 30 -8 0Z" fill="#2e5b3c"/>
           <path d="M8 0 C 60 -40 110 -10 130 -40 C 118 -10 140 10 120 30 C 90 14 60 30 8 0Z" fill="#24452f"/>
           <circle cx="0" cy="-6" r="15" fill="#d84a3f"/><circle cx="-20" cy="10" r="13" fill="#c23a32"/><circle cx="18" cy="12" r="13" fill="#d84a3f"/>
@@ -275,11 +282,12 @@ export const PRESETS: Preset[] = [
         <rect x="56" y="56" width="${W - 112}" height="${H - 112}" fill="none" stroke="#c9a24a" stroke-opacity="0.5" stroke-width="1.5"/>
         ${corner(70, 70, 1, 1)}${corner(W - 70, 70, -1, 1)}${corner(70, H - 70, 1, -1)}${corner(W - 70, H - 70, -1, -1)}
         ${holly}
-        ${sparkle(250, 380, 16, '#e7c873', animated, 2.6, 0)}${sparkle(760, 360, 12, '#e7c873', animated, 3.1, 1.2)}
-        ${sparkle(200, 1130, 12, '#e7c873', animated, 2.9, 0.6)}${sparkle(800, 1160, 16, '#e7c873', animated, 2.3, 1.8)}
-        ${star5(500, 1180, 26, '#e7c873')}`,
+        ${sparkle(250, wide ? 230 : 380, 16, '#e7c873', animated, 2.6, 0)}${sparkle(760, wide ? 210 : 360, 12, '#e7c873', animated, 3.1, 1.2)}
+        ${sparkle(200, H - 284, 12, '#e7c873', animated, 2.9, 0.6)}${sparkle(800, H - 254, 16, '#e7c873', animated, 2.3, 1.8)}
+        ${star5(500, H - (wide ? 130 : 234), 26, '#e7c873')}`,
         `<radialGradient id="rg-bg" cx="0.5" cy="0.42" r="0.8"><stop offset="0" stop-color="#9e2c2f"/><stop offset="1" stop-color="#561316"/></radialGradient>
         <pattern id="rg-dots" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="22" cy="22" r="2" fill="#e7c873" opacity="0.09"/></pattern>`,
+        H,
       );
     },
   },
@@ -288,6 +296,7 @@ export const PRESETS: Preset[] = [
     group: 'birthday',
     ink: '#1b2a4a',
     dark: false,
+    cropY: 70,
     svg: (animated) => {
       const balloon = (x: number, y: number, r: number, color: string, dur: number, delay: number, tx: number) => {
         const float = animated
@@ -317,6 +326,7 @@ export const PRESETS: Preset[] = [
     group: 'birthday',
     ink: '#1b2a4a',
     dark: false,
+    cropY: 0,
     svg: (animated) =>
       wrap(
         `<rect width="${W}" height="${H}" fill="#fffdf8"/>
@@ -331,6 +341,7 @@ export const PRESETS: Preset[] = [
     group: 'birthday',
     ink: '#1b2a4a',
     dark: false,
+    cropY: 690,
     svg: (animated) => {
       const candle = (x: number, color: string, delay: number) => {
         const flick = animated
@@ -369,7 +380,7 @@ export const PRESETS: Preset[] = [
     group: 'simple',
     ink: '#1b2a4a',
     dark: false,
-    svg: () => {
+    svg: (_animated, H) => {
       const sx = 730;
       const sy = 90;
       const sw = 180;
@@ -388,8 +399,9 @@ export const PRESETS: Preset[] = [
           <circle cx="650" cy="250" r="80"/><circle cx="650" cy="250" r="66"/>
           <path d="M360 215 q 40 -18 80 0 t 80 0 t 80 0 t 80 0"/><path d="M360 250 q 40 -18 80 0 t 80 0 t 80 0 t 80 0"/><path d="M360 285 q 40 -18 80 0 t 80 0 t 80 0 t 80 0"/>
         </g>
-        <path d="M110 1260 H540 M110 1310 H540" stroke="#1b2a4a" stroke-opacity="0.18" stroke-width="2"/>`,
+        <path d="M110 ${H - 154} H540 M110 ${H - 104} H540" stroke="#1b2a4a" stroke-opacity="0.18" stroke-width="2"/>`,
         `<pattern id="pc-air" width="70" height="70" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="70" height="70" fill="#fbf6ea"/><rect width="22" height="70" fill="#a3312b"/><rect x="35" width="22" height="70" fill="#2f5fa8"/></pattern>`,
+        H,
       );
     },
   },
@@ -404,13 +416,15 @@ export function presetById(id: string | null | undefined): Preset | undefined {
  * don't point at each other's gradients and masks.
  */
 export function presetMarkup(id: string | null | undefined, animated = true, format: CardFormat = 'portrait'): string {
-  void format;
   const p = presetById(id);
   if (!p) return '';
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const u = Math.random().toString(36).slice(2, 8);
+  const wide = format === 'landscape';
+  const cropped = wide && p.cropY !== undefined;
   return p
-    .svg(animated && !reduce)
+    .svg(animated && !reduce, wide && !cropped ? H / 2 : H)
+    .replace(`viewBox="0 0 ${W} ${H}"`, `viewBox="0 ${cropped ? p.cropY : 0} ${W} ${cropped ? H / 2 : H}"`)
     .replace(/id="([^"]+)"/g, `id="$1-${u}"`)
     .replace(/url\(#([^)]+)\)/g, `url(#$1-${u})`);
 }
