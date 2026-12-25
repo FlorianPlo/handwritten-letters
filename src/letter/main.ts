@@ -81,7 +81,9 @@ function landing(l: Letter): void {
 
 function showCard(l: Letter, animateIn: boolean): void {
   const format = formatOf(l);
-  const fit = () => cardWidth(format, window.innerWidth, window.innerHeight, PAGE_GUTTER, CARD_MAX_W, CARD_MAX_W_LANDSCAPE);
+  // Not innerWidth: on phones it grows with whatever sticks out, like the wide card just after turning the phone back.
+  const pageW = () => document.documentElement.clientWidth;
+  const fit = () => cardWidth(format, pageW(), window.innerHeight, PAGE_GUTTER, CARD_MAX_W, CARD_MAX_W_LANDSCAPE);
   let cardW = fit();
   let frontH = (cardW * l.front.h) / CANVAS_W;
   let backH = (cardW * l.back.h) / CANVAS_W;
@@ -105,7 +107,7 @@ function showCard(l: Letter, animateIn: boolean): void {
           </div>
         </div>
       </div>
-      <p class="hint">${flows ? S.letter.flowHint : S.letter.flipHint}</p>
+      <p class="hint">${flows ? S.letter.flowHint : S.letter.flipHint}${format === 'landscape' ? `<span class="sideways">${S.letter.sidewaysHint}</span>` : ''}</p>
       <div class="controls" hidden>
         <button data-act="skip">${S.letter.skip}</button>
         <button data-act="replay" hidden>${S.letter.replay}</button>
@@ -148,6 +150,7 @@ function showCard(l: Letter, animateIn: boolean): void {
   const cfg = reduced ? { ...BACK_REPLAY, minMs: 0, maxMs: 4000 } : BACK_REPLAY;
   const player = new Player(back, l.back.items, cfg);
   let started = false;
+  let startTimer = 0;
 
   const showEnd = (on: boolean) => {
     skipBtn.hidden = on;
@@ -196,7 +199,7 @@ function showCard(l: Letter, animateIn: boolean): void {
       started = true;
       controls.hidden = false;
       // Let the card finish growing before the pen starts.
-      setTimeout(() => player.play(), reduced ? 0 : 450);
+      startTimer = window.setTimeout(() => player.play(), reduced ? 0 : 450);
     }
   };
 
@@ -276,7 +279,11 @@ function showCard(l: Letter, animateIn: boolean): void {
 
   controls.addEventListener('click', (e) => {
     const act = (e.target as HTMLElement).closest('button')?.dataset.act;
-    if (act === 'skip') player.skip();
+    // A quick tap can come before the pen has started.
+    if (act === 'skip') {
+      clearTimeout(startTimer);
+      player.skip();
+    }
     if (act === 'replay') {
       showEnd(false);
       scene.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
@@ -289,11 +296,11 @@ function showCard(l: Letter, animateIn: boolean): void {
   });
 
   // The phone was turned, or the window changed: same card, new size. (Height alone changes all the time on phones.)
-  let viewW = window.innerWidth;
+  let viewW = pageW();
   const onResize = () => {
     if (!scene.isConnected) return window.removeEventListener('resize', onResize);
-    if (window.innerWidth === viewW) return;
-    viewW = window.innerWidth;
+    if (pageW() === viewW) return;
+    viewW = pageW();
     cardW = fit();
     frontH = (cardW * l.front.h) / CANVAS_W;
     backH = (cardW * l.back.h) / CANVAS_W;
